@@ -1,4 +1,9 @@
 {
   "name": "The Archipelago",
+  "studio": "Shipwright Studios",
+  "version": "0.1.0",
+  "icon": "archipelago.ico",
+  "windowIcon": "archipelago.png",
+  "updates": "https://github.com/BachNewton/archipelago",
   "islands": ["sandbox", "dominoes"]
 }

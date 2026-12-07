@@ -5,6 +5,8 @@
 #include <archipelago/core/process.hpp>
 #include <archipelago/engine/runtime.hpp>
 
+#include <Velopack.hpp>
+
 #include <charconv>
 #include <cstdio>
 #include <exception>
@@ -15,9 +17,27 @@
 #include <string_view>
 #include <vector>
 
+#if defined(ARCHIPELAGO_WINDOWED_PROGRAM)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace {
 
 using namespace archipelago;
+
+// A windowed program has no console of its own. Started from a terminal, it writes there; with
+// its output piped or redirected, it writes there; otherwise its messages go nowhere.
+void connectToTerminal() {
+#if defined(ARCHIPELAGO_WINDOWED_PROGRAM)
+  bool inherited = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN;
+  if (inherited || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+  FILE* ignored = nullptr;
+  freopen_s(&ignored, "CONOUT$", "w", stdout);
+  freopen_s(&ignored, "CONOUT$", "w", stderr);
+#endif
+}
 
 constexpr const char* kUsage = R"(Usage: archipelago [options]
 
@@ -162,6 +182,9 @@ bool continueFromCopy(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // Velopack's hook: on install, update or uninstall it does its work here and may end the process.
+  Velopack::VelopackApp::Build().Run();
+  connectToTerminal();
   try {
     std::optional<Arguments> arguments = parse(argc, argv);
     if (!arguments) return 0;
@@ -186,6 +209,7 @@ int main(int argc, char** argv) {
     window.graphics = arguments->graphics;
     window.returnFocusTo = arguments->returnFocusTo;
     window.showStats = arguments->showStats;
+    window.icon = {build::window_icon, build::window_icon_size};
     window.fullscreen = arguments->fullscreen;
     window.limitToDisplay = !arguments->uncapped;
     if (island) {
@@ -200,7 +224,12 @@ int main(int argc, char** argv) {
 #else
     std::filesystem::path islandExecutable = currentExecutable();
 #endif
-    std::unique_ptr<App> home = launcher::create({islandExecutable, arguments->graphicsArguments, arguments->launch});
+#if defined(ARCHIPELAGO_DEV)
+    constexpr bool checkForUpdates = false;  // a development build is never installed
+#else
+    constexpr bool checkForUpdates = true;
+#endif
+    std::unique_ptr<App> home = launcher::create({islandExecutable, arguments->graphicsArguments, arguments->launch, checkForUpdates});
     if (arguments->headless) return runHeadless(*home, arguments->headlessOptions);
     return runWindowed(*home, window);
   } catch (const std::exception& error) {

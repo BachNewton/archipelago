@@ -17,6 +17,7 @@ add_library(archipelago_engine STATIC
   src/runtime/app_runtime.cpp
   src/runtime/headless.cpp
   src/runtime/tuning_loader.cpp
+  src/runtime/window_icon.cpp
   src/runtime/windowed.cpp
   src/stats/system_monitor.cpp
   src/ui/debug_menu.cpp

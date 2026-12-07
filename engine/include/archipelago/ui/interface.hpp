@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,8 +30,12 @@ class Document {
 class Interface {
  public:
   virtual ~Interface() = default;
-  // Loads a document, shown. It lasts as long as the island.
+  // Loads a document, shown. It lasts as long as the island or app.
   virtual Document& load(std::string_view rml) = 0;
+  // Makes a PNG, such as one embedded in the program, available to documents by name:
+  // <img src="logo"/>. Add images before loading the documents that show them. The bytes must
+  // stay valid while the program runs.
+  virtual void addImage(std::string name, std::span<const unsigned char> png) = 0;
 };
 
 }  // namespace archipelago::ui

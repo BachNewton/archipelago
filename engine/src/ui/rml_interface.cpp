@@ -1,6 +1,7 @@
 #include "ui/rml_interface.hpp"
 
 #include "ui/rml_text.hpp"
+#include "ui/ui.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -77,7 +78,11 @@ class RmlDocument final : public Document, public Rml::EventListener {
 
 }  // namespace
 
+RmlInterface::RmlInterface(Ui& ui) : ui_(ui), context_(ui.context()) {}
+
 RmlInterface::~RmlInterface() { clear(); }
+
+void RmlInterface::addImage(std::string name, std::span<const unsigned char> png) { ui_.addImage(std::move(name), png); }
 
 Document& RmlInterface::load(std::string_view rml) {
   documents_.push_back(std::make_unique<RmlDocument>(context_, rml));

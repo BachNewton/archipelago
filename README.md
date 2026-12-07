@@ -2,6 +2,20 @@
 
 A collection of native 3D games, demos and tools in one desktop app, by Shipwright Studios.
 
+## Installing
+
+On Windows, either paste this into PowerShell, which installs it for you and adds it to the
+Start menu:
+
+```powershell
+irm https://raw.githubusercontent.com/BachNewton/archipelago/main/tools/install.ps1 | iex
+```
+
+or download `archipelago-win-Setup.exe` (an installer) or `archipelago-win-Portable.zip` (a
+folder to unzip and run) from the [latest release](https://github.com/BachNewton/archipelago/releases/latest).
+The app isn't signed, so a copy downloaded with a browser shows "Windows protected your PC"
+the first time: choose More info, then Run anyway. Either way, the app keeps itself up to date.
+
 ## Building
 
 On Windows, with Visual Studio 2022 (or its Build Tools) and its C++ workload:

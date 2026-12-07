@@ -77,7 +77,10 @@ controller, designed in from the start.
   setup and cost nothing to run: one player hosts, others join, peer to peer with a
   relay fallback. The library is chosen when multiplayer is built.
 - Hosting: anything published (updates, assets) lives on GitHub unless GitHub is a poor
-  fit for it.
+  fit for it. The source is public at github.com/BachNewton/archipelago, with no license,
+  like most of the owner's public repos, and releases are published there.
+- Releases are unsigned for now: the first run of a browser-downloaded copy shows
+  Windows' warning; updates, fetched by the app itself, never do.
 
 ## The app
 
@@ -96,5 +99,10 @@ engine; the engine never uses an island; islands never use each other. CMake enf
   which rebuilds before starting each island, so an island always runs the latest code.
   F5 in an island restarts it the same way. Islands run from a copy, so building while
   one runs works.
+- A release: raise `version` in `builds/<build>.json`, then `toolselease.ps1 -Publish`
+  builds it, packs it with Velopack (installer, portable zip, update packages) and publishes
+  it as a GitHub release, where installed copies find it. Publishing is outward-facing, so it
+  needs the owner's go-ahead each time. Commit and push the release's code first, so its tag
+  matches it.
 - Check your own work without the owner looking: `--headless` renders a frame to a PNG
   (`--stats`, `--debug-menu` and `--time` add the overlay, the menu and frame timings).

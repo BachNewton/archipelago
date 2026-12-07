@@ -1,37 +1,33 @@
 # Plan
 
-## Phase 3: Harbor
+## Phase 4: Setting sail
 
-**The launcher, and quick turns from a change to playing it.**
+**Getting The Archipelago onto a machine, and keeping it up to date in one click.**
 
 ### What you'll see
 
-- **The launcher**, the app's home screen: the build's name and its islands, grouped
-  as games, demos and tools (for now two demos: the sandbox and a spiral of dominoes),
-  chosen with keyboard, mouse or controller. It's an interface only, with no 3D scene.
-  Starting an island hides the launcher and opens the island in a window and process
-  of its own, in front; quitting it brings the launcher back, in front. An island also runs on its own with
-  `--island <slug>`, and a crash in one never takes the launcher down.
-- **Quick turns** in the dev build, started with `tools\dev.ps1`:
-  - Starting an island rebuilds first, so it always runs the latest code; a build error
-    shows in the launcher. F5 in a running island restarts it the same way.
-  - Shaders and tuning values (`islands/<slug>/tuning.toml`) reload in the running
-    island when saved, with a notice in the corner saying so, or what went wrong.
+- **A proper Windows program:** its own icon in the window, taskbar and Start menu, no
+  console window behind it, and its version shown in the launcher.
+- **A release on GitHub** (BachNewton/archipelago), made by one script: the release
+  build packed by Velopack into a portable zip (a folder to unzip and run), an
+  installer, and the update packages. The portable zip also comes with a one-line
+  PowerShell command that downloads and unzips it, which skips Windows' first-run
+  warning for unsigned downloads.
+- **Updates:** the launcher checks for a newer release when it starts. When there is
+  one it says so, and one click downloads it and restarts into it. Updates never show
+  Windows' warning, since the app fetches them itself.
+
+Unsigned for now: a copy downloaded with a browser shows Windows' "Windows protected
+your PC" warning on its first run. Signing can come later without changing anything else.
+Linux's AppImage is built when asked for.
 
 ### Done when
 
-1. You keep the launcher running and move between islands with keyboard and mouse,
-   and with a controller.
-2. After a code change, F5 (or quitting and starting again) has the change on screen in
-   a few seconds; a shader or tuning change shows in under a second.
+1. You get version 0.1.0 from the release, either way, and it runs with its icon.
+2. I publish 0.1.1; the launcher shows it's ready; one click and you're on 0.1.1.
 
 ## Later phases
 
-4. **Setting sail.** Install and self-update with Velopack: an installer on Windows,
-   an AppImage on Linux, each build under its own name and icon. You install it, a new version is published, the app shows
-   that an update is ready, and one click updates it. The app opens without a console
-   window. Releases are published on GitHub, from a public repository, since players
-   can't download from a private one.
 5. **Cargo.** Each island's assets download the first time it's opened, with
    progress shown, cached afterwards, and refreshed when they change.
 6. **Crew.** Multiplayer foundations: host and join on a local network, then over
@@ -46,4 +42,5 @@
    that game needs (audio, content).
 8. **Advanced rendering.** Ray tracing and mesh shaders, as upgrades on GPUs that
    have them.
+
 

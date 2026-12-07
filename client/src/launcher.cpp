@@ -1,6 +1,7 @@
 #include "launcher.hpp"
 
 #include "build_contents.hpp"
+#include "updates.hpp"
 
 #include <archipelago/core/log.hpp>
 #include <archipelago/core/process.hpp>
@@ -28,10 +29,15 @@ constexpr const char* kDocument = R"(
 <style>
 body { width: 100%; height: 100%; color: #e8edf2; }
 #panel { position: absolute; left: 8%; top: 18%; width: 520dp; padding: 24dp 28dp; }
-#title { font-size: 34dp; font-weight: bold; color: #ffffff; margin-bottom: 18dp; }
+#heading { display: flex; flex-direction: row; align-items: center; margin-bottom: 20dp; }
+#logo { width: 72dp; height: 72dp; margin-right: 18dp; }
+#title { font-size: 34dp; font-weight: bold; color: #ffffff; }
 .kind { font-size: 13dp; font-weight: bold; color: #8fb8e0; margin-top: 14dp; margin-bottom: 6dp; }
 .island { font-size: 20dp; padding: 8dp 12dp; margin-bottom: 4dp; color: #c8d2dc; }
 .island.selected { background-color: #2b5d8f; color: #ffffff; }
+#byline { font-size: 13dp; color: #8893a0; margin-top: 4dp; }
+#update { margin-top: 14dp; font-size: 15dp; color: #ffe29a; }
+#update.ready { padding: 6dp 10dp; background-color: #3a3220; }
 #status { margin-top: 16dp; min-height: 18dp; font-size: 14dp; color: #9fe8d8; }
 #status.error { color: #ffb0b0; }
 #hint { margin-top: 10dp; font-size: 12dp; color: #8893a0; }
@@ -39,8 +45,12 @@ body { width: 100%; height: 100%; color: #e8edf2; }
 </head>
 <body>
 <div id="panel">
-  <div id="title"></div>
+  <div id="heading">
+    <img id="logo" src="logo"/>
+    <div><div id="title"></div><div id="byline"></div></div>
+  </div>
   <div id="islands"></div>
+  <div id="update"></div>
   <div id="status"></div>
   <div id="hint"></div>
 </div>
@@ -59,8 +69,12 @@ class Launcher final : public App {
     down_ = input.addButton("down", {Key::Down, Key::S, ControllerButton::DpadDown});
     select_ = input.addButton("select", {Key::Enter, Key::Space, ControllerButton::South});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
+    update_ = input.addButton("update", {Key::U, ControllerButton::North});
 
+    context.ui().addImage("logo", {build::window_icon, build::window_icon_size});
     document_ = &context.ui().load(kDocument);
+    document_->setText("byline", std::format("by {} · version {}", build::studio(), build::version()));
+    if (gSettings.checkForUpdates && !build::updates().empty()) updates_ = std::make_unique<Updates>(std::string(build::updates()));
     document_->setText("title", build::name());
     // Grouped by kind, islands first; each group keeps the build's order.
     std::string islands;
@@ -121,6 +135,12 @@ class Launcher final : public App {
 
     Input& input = context.input();
     if (input.pressed(quit_)) context.quit();
+    std::vector<std::string> clicks = document_->takeClicks();
+    if (showUpdate(input) && (input.pressed(update_) || std::ranges::find(clicks, "update") != clicks.end())) {
+      updates_->restartIntoUpdate();
+      context.quit();
+      return;
+    }
     // Up and down move through the islands in the order shown.
     std::size_t place = static_cast<std::size_t>(std::ranges::find(order_, selected_) - order_.begin());
     if (input.pressed(up_)) select(order_[(place + order_.size() - 1) % order_.size()]);
@@ -129,7 +149,9 @@ class Launcher final : public App {
       if (auto index = islandIndex(id)) select(*index);
     }
     std::optional<std::size_t> clicked;
-    for (const std::string& id : document_->takeClicks()) clicked = islandIndex(id);
+    for (const std::string& id : clicks) {
+      if (auto index = islandIndex(id)) clicked = index;
+    }
     if (clicked) select(*clicked);
     if (input.pressed(select_) || clicked) launch(context, selected_);
     document_->setText("hint", input.lastDevice() == Device::Controller ? "D-pad: choose · A: play · Back: quit"
@@ -137,6 +159,32 @@ class Launcher final : public App {
   }
 
  private:
+  // Shows where updating stands. Returns whether an update is ready to restart into.
+  bool showUpdate(const Input& input) {
+    if (!updates_) return false;
+    bool controller = input.lastDevice() == Device::Controller;
+    std::string text;
+    bool ready = false;
+    switch (updates_->state()) {
+      case Updates::State::Downloading:
+        text = std::format("Downloading version {}: {}%", updates_->newVersion(), updates_->progress());
+        break;
+      case Updates::State::Ready:
+        text = std::format("Version {} is ready. {} to restart into it.", updates_->newVersion(),
+                           controller ? "Press Y" : "Press U or click here");
+        ready = true;
+        break;
+      case Updates::State::Failed:
+        text = "Couldn't check for updates.";
+        break;
+      default:
+        break;
+    }
+    document_->setText("update", text);
+    document_->setClass("update", "ready", ready);
+    return ready;
+  }
+
   static std::string name(std::size_t index) { return std::string(build::islands()[index].info.name); }
 
   static std::optional<std::size_t> islandIndex(const std::string& id) {
@@ -218,7 +266,8 @@ class Launcher final : public App {
   }
 
   ui::Document* document_ = nullptr;
-  ButtonAction up_{}, down_{}, select_{}, quit_{};
+  ButtonAction up_{}, down_{}, select_{}, quit_{}, update_{};
+  std::unique_ptr<Updates> updates_;
   std::vector<std::size_t> order_;  // the islands' indices, in the order shown
   std::size_t selected_ = 0;
   std::size_t running_ = 0;

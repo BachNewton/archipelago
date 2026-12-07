@@ -6,6 +6,8 @@
 #include <RmlUi/Core/RenderInterface.h>
 
 #include <cstdint>
+#include <map>
+#include <string>
 #include <span>
 #include <vector>
 
@@ -26,6 +28,9 @@ class UiRenderer final : public Rml::RenderInterface {
 
   // Replaces the UI shader with a recompiled one. Waits for the GPU to be idle.
   void reloadShader(std::span<const std::uint32_t> spirv);
+
+  // A PNG that documents can show by name (see Interface::addImage).
+  void addImage(std::string name, std::span<const unsigned char> png) { images_[std::move(name)] = png; }
 
   Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) override;
   void RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture) override;
@@ -53,7 +58,7 @@ class UiRenderer final : public Rml::RenderInterface {
   };
 
   void createPipeline(std::span<const std::uint32_t> spirv);
-  Texture* createTexture(const Rml::byte* rgba, std::uint32_t width, std::uint32_t height);
+  Texture* createTexture(const Rml::byte* rgba, std::uint32_t width, std::uint32_t height, VkFormat format = VK_FORMAT_R8G8B8A8_UNORM);
   void destroy(Geometry* geometry);
   void destroy(Texture* texture);
   void releaseFinished();
@@ -73,6 +78,7 @@ class UiRenderer final : public Rml::RenderInterface {
   bool scissorEnabled_ = false;
   VkRect2D scissor_{};
   std::vector<Retired> retired_;
+  std::map<std::string, std::span<const unsigned char>, std::less<>> images_;
 };
 
 }  // namespace archipelago::ui

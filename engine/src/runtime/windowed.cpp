@@ -9,6 +9,7 @@
 #include "runtime/engine_options.hpp"
 #include "runtime/fixed_step.hpp"
 #include "runtime/tuning_loader.hpp"
+#include "runtime/window_icon.hpp"
 #include "runtime/window_support.hpp"
 #include "stats/system_monitor.hpp"
 #include "ui/debug_menu.hpp"
@@ -57,6 +58,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
   std::unique_ptr<SDL_Window, WindowDeleter> window(SDL_CreateWindow(
       options.title.c_str(), options.width, options.height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
   if (!window) throw std::runtime_error(std::string("Opening the window: ") + SDL_GetError());
+  setWindowIcon(window.get(), options.icon);
   SDL_RaiseWindow(window.get());
 
   Uint32 extensionCount = 0;
@@ -98,7 +100,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     Tuning tuning;
     ui::StatsOverlay statsOverlay(ui.context());
     ui::Notices notices(ui.context());
-    ui::RmlInterface islandInterface(ui.context());
+    ui::RmlInterface islandInterface(ui);
     IslandContext context({islandInput, islandInterface, AppContext::Window{[&](bool visible) { setWindowVisible(window.get(), visible); },
                                                                      [&] { return windowFocused(window.get()); }}},
                         world, debug, tuning);

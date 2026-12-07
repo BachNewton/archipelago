@@ -35,11 +35,14 @@ class Ui {
   void update();
   void render(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber);
   void reloadShader(std::span<const std::uint32_t> spirv) { renderer_->reloadShader(spirv); }
+  void addImage(std::string name, std::span<const unsigned char> png) { renderer_->addImage(std::move(name), png); }
 
  private:
   class System final : public Rml::SystemInterface {
    public:
     double GetElapsedTime() override;
+    // Image sources are names given to addImage, not paths, so they stay as written.
+    void JoinPath(Rml::String& translated, const Rml::String&, const Rml::String& path) override { translated = path; }
     bool LogMessage(Rml::Log::Type type, const Rml::String& message) override;
   };
 

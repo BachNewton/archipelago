@@ -10,6 +10,7 @@
 #include "render/png.hpp"
 #include "render/presenter.hpp"
 #include "render/renderer.hpp"
+#include "runtime/window_icon.hpp"
 #include "runtime/window_support.hpp"
 #include "ui/rml_interface.hpp"
 #include "ui/ui.hpp"
@@ -39,6 +40,7 @@ int runWindowed(App& app, const WindowOptions& options) {
   std::unique_ptr<SDL_Window, WindowDeleter> window(SDL_CreateWindow(
       options.title.c_str(), options.width, options.height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
   if (!window) throw std::runtime_error(std::string("Opening the window: ") + SDL_GetError());
+  setWindowIcon(window.get(), options.icon);
   SDL_RaiseWindow(window.get());
 
   Uint32 extensionCount = 0;
@@ -64,7 +66,7 @@ int runWindowed(App& app, const WindowOptions& options) {
     render::Renderer renderer(gpu, presenter.format(), presenter.extent().width > 0 ? presenter.extent() : VkExtent2D{1, 1},
                               render::Renderer::Mode::InterfaceOnly);
     ui::Ui ui(gpu, presenter.format());
-    ui::RmlInterface interface(ui.context());
+    ui::RmlInterface interface(ui);
     input::Input input;
     input::InputDriver driver(window.get());
     AppContext context(input, interface, AppContext::Window{[&](bool visible) { setWindowVisible(window.get(), visible); },
@@ -120,7 +122,7 @@ int runHeadless(App& app, const HeadlessOptions& options) {
     render::Renderer renderer(gpu, kFormat, size, render::Renderer::Mode::InterfaceOnly);
     ui::Ui ui(gpu, kFormat);
     ui.resize(size, 1.0f);
-    ui::RmlInterface interface(ui.context());
+    ui::RmlInterface interface(ui);
     input::Input input;
     AppContext context(input, interface, AppContext::Window{});
     app.start(context);

@@ -13,6 +13,7 @@ struct Settings {
   std::filesystem::path islandExecutable;  // what to start each island with
   std::vector<std::string> islandArguments;  // passed on to each island, such as --validation
   std::string launchAtStart;  // an island to start straight away, if any
+  bool checkForUpdates = true;  // look for a newer release of the build, and offer it
 };
 
 // The home screen: lists the build's islands and starts the chosen one in its own process,

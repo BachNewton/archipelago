@@ -25,6 +25,7 @@ find_package(glm CONFIG REQUIRED)
 find_package(RmlUi CONFIG REQUIRED)
 find_package(tomlplusplus CONFIG REQUIRED)
 find_path(STB_INCLUDE_DIR stb_image_write.h REQUIRED)
+include(cmake/Velopack.cmake)
 
 archipelago_read_build("${ARCHIPELAGO_BUILD}")
 

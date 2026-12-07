@@ -3,6 +3,8 @@
 #include "render/renderer.hpp"
 #include "render/shader_code.hpp"
 
+#include <stb_image.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -203,8 +205,21 @@ void UiRenderer::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
   retired_.push_back({frame_, reinterpret_cast<Geometry*>(handle), nullptr});
 }
 
-Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i&, const Rml::String&) {
-  return 0;  // images from files arrive with island assets
+Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i& dimensions, const Rml::String& source) {
+  auto found = images_.find(source);
+  if (found == images_.end()) return 0;
+  int width = 0, height = 0, channels = 0;
+  stbi_uc* pixels = stbi_load_from_memory(found->second.data(), static_cast<int>(found->second.size()), &width, &height, &channels, 4);
+  if (!pixels) return 0;
+  // RmlUi wants premultiplied alpha. The colours are sRGB, which an sRGB texture decodes when sampled.
+  for (int i = 0; i < width * height; ++i) {
+    stbi_uc* p = pixels + i * 4;
+    for (int c = 0; c < 3; ++c) p[c] = static_cast<stbi_uc>((p[c] * p[3] + 127) / 255);
+  }
+  dimensions = {width, height};
+  Texture* texture = createTexture(pixels, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), VK_FORMAT_R8G8B8A8_SRGB);
+  stbi_image_free(pixels);
+  return reinterpret_cast<Rml::TextureHandle>(texture);
 }
 
 Rml::TextureHandle UiRenderer::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) {
@@ -226,11 +241,11 @@ void UiRenderer::SetScissorRegion(Rml::Rectanglei region) {
   scissor_ = {{left, top}, {static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top)}};
 }
 
-UiRenderer::Texture* UiRenderer::createTexture(const Rml::byte* rgba, std::uint32_t width, std::uint32_t height) {
+UiRenderer::Texture* UiRenderer::createTexture(const Rml::byte* rgba, std::uint32_t width, std::uint32_t height, VkFormat format) {
   auto* texture = new Texture();
-  // UNORM rather than sRGB: RmlUi's texels are premultiplied, and font atlases are white with
-  // coverage in alpha, which an sRGB decode would distort.
-  texture->image = render::createImage(gpu_, VK_FORMAT_R8G8B8A8_UNORM, {width, height}, VK_SAMPLE_COUNT_1_BIT,
+  // Generated textures (font atlases) are UNORM: they're white with coverage in alpha, which an
+  // sRGB decode would distort. Images are sRGB, decoded to linear when sampled.
+  texture->image = render::createImage(gpu_, format, {width, height}, VK_SAMPLE_COUNT_1_BIT,
                                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   VkDeviceSize bytes = VkDeviceSize{width} * height * 4;
   render::GpuBuffer staging =

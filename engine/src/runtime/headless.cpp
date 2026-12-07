@@ -35,7 +35,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   EngineSettings settings;
   DebugOptions debug;
   Tuning tuning;
-  ui::RmlInterface islandInterface(ui.context());
+  ui::RmlInterface islandInterface(ui);
   IslandContext context(AppContext(input, islandInterface, {}), world, debug, tuning);
   addEngineOptions(debug, settings, std::string(entry.info.name));
   std::unique_ptr<Island> island = entry.create();

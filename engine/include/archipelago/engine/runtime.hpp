@@ -4,6 +4,7 @@
 #include <archipelago/engine/island.hpp>
 
 #include <filesystem>
+#include <span>
 #include <string>
 
 namespace archipelago {
@@ -15,6 +16,7 @@ struct GraphicsOptions {
 
 struct WindowOptions {
   std::string title;
+  std::span<const unsigned char> icon;  // a PNG for the window's title bar and taskbar button
   unsigned long returnFocusTo = 0;  // a process to hand the front to on quitting, such as the launcher
   bool showStats = true;            // start with the stats overlay showing
   bool fullscreen = false;          // start in borderless fullscreen

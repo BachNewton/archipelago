@@ -2,8 +2,9 @@
 
 set(ARCHIPELAGO_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
-# Reads builds/<build>.json: the build's display name and the islands it contains.
-# Sets ARCHIPELAGO_BUILD_NAME and ARCHIPELAGO_BUILD_ISLANDS in the caller's scope.
+# Reads builds/<build>.json: the build's name, studio, version, icons, where its updates come
+# from, and the islands it contains. Sets ARCHIPELAGO_BUILD_NAME, _STUDIO, _VERSION, _ICON,
+# _WINDOW_ICON, _UPDATES and _ISLANDS in the caller's scope; icon paths come back absolute.
 function(archipelago_read_build build)
   set(file "${CMAKE_SOURCE_DIR}/builds/${build}.json")
   if(NOT EXISTS "${file}")
@@ -11,7 +12,16 @@ function(archipelago_read_build build)
   endif()
   set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
   file(READ "${file}" json)
-  string(JSON name GET "${json}" name)
+  foreach(field name studio version icon windowIcon updates)
+    string(JSON value ERROR_VARIABLE missing GET "${json}" ${field})
+    if(missing)
+      message(FATAL_ERROR "Build '${build}' has no \"${field}\".")
+    endif()
+    set(${field} "${value}")
+  endforeach()
+  if(NOT version MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+    message(FATAL_ERROR "Build '${build}' has version '${version}'; it must be three numbers, like 1.2.3.")
+  endif()
   string(JSON count LENGTH "${json}" islands)
   if(count EQUAL 0)
     message(FATAL_ERROR "Build '${build}' lists no islands.")
@@ -26,6 +36,11 @@ function(archipelago_read_build build)
     list(APPEND islands "${island}")
   endforeach()
   set(ARCHIPELAGO_BUILD_NAME "${name}" PARENT_SCOPE)
+  set(ARCHIPELAGO_BUILD_STUDIO "${studio}" PARENT_SCOPE)
+  set(ARCHIPELAGO_BUILD_VERSION "${version}" PARENT_SCOPE)
+  set(ARCHIPELAGO_BUILD_ICON "${CMAKE_SOURCE_DIR}/builds/${icon}" PARENT_SCOPE)
+  set(ARCHIPELAGO_BUILD_WINDOW_ICON "${CMAKE_SOURCE_DIR}/builds/${windowIcon}" PARENT_SCOPE)
+  set(ARCHIPELAGO_BUILD_UPDATES "${updates}" PARENT_SCOPE)
   set(ARCHIPELAGO_BUILD_ISLANDS "${islands}" PARENT_SCOPE)
 endfunction()
 

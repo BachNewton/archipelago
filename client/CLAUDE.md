@@ -7,6 +7,12 @@ The app: the launcher, and the entry point that runs an island on its own.
   back to the front. Windows only lets the program in front pass the front on, so the
   launcher hands it to the island it starts and hides once the island has focus, and the
   island hands it back as it quits (`--return-focus-to`).
+- Updating only happens while the launcher is open: it checks the build's GitHub releases on a
+  thread of its own, downloads a newer version, and restarts into it when the player chooses.
+  Nothing of the app runs when it's closed. Copies Velopack didn't install (development builds)
+  don't update.
+- The release build is a windowed program, with no console; started from a terminal it still
+  writes its log there.
 - In the dev build the launcher runs from a copy (`bin/launcher/`) and starts islands from
   another (`bin/island/`), so the app can be rebuilt while either runs. It rebuilds the
   whole app before each start, and an island quitting with `kRestartExitCode` (F5) is
