@@ -13,9 +13,10 @@ struct EngineSettings {
   float physicsSpeed = 1.0f;
   bool stepRequested = false;
   bool limitToDisplay = true;
+  bool restartRequested = false;
 };
 
-// The engine's section of the debug menu, followed by the start of the game's.
+// The engine's section of the debug menu, followed by the start of the island's.
 inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, const std::string& projectName) {
   debug.section("Engine");
   debug.toggle("Stats overlay", settings.showStats);
@@ -23,6 +24,9 @@ inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, cons
   debug.toggle("Pause physics", settings.pausePhysics);
   debug.button("Step physics once", [&settings] { settings.stepRequested = true; });
   debug.slider("Physics speed", settings.physicsSpeed, 0.1f, 2.0f, 0.1f);
+#if defined(ARCHIPELAGO_DEV)
+  debug.button("Restart with the latest code (F5)", [&settings] { settings.restartRequested = true; });
+#endif
   debug.section(projectName);
 }
 

@@ -5,8 +5,10 @@
 #include "render/png.hpp"
 #include "render/renderer.hpp"
 #include "runtime/engine_options.hpp"
+#include "runtime/tuning_loader.hpp"
 #include "stats/system_monitor.hpp"
 #include "ui/debug_menu.hpp"
+#include "ui/rml_interface.hpp"
 #include "ui/stats_overlay.hpp"
 #include "ui/ui.hpp"
 
@@ -18,45 +20,45 @@
 
 namespace archipelago {
 
-int runHeadless(Game& game, const HeadlessOptions& options) {
+int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   render::Gpu gpu({.validation = options.graphics.validation, .preferredGpu = options.graphics.gpu});
   gpu.createDevice(VK_NULL_HANDLE);
+
+  constexpr VkFormat kFormat = VK_FORMAT_R8G8B8A8_SRGB;
+  VkExtent2D size{static_cast<std::uint32_t>(options.width), static_cast<std::uint32_t>(options.height)};
+  render::Renderer renderer(gpu, kFormat, size);
+  ui::Ui ui(gpu, kFormat);
+  ui.resize(size, 1.0f);
 
   physics::World world;
   input::Input input;  // nothing is pressed in a headless run
   EngineSettings settings;
   DebugOptions debug;
-  addEngineOptions(debug, settings, options.projectName);
-  GameContext context(world, input, debug);
-  game.start(context);
-  const float step = 1.0f / game.physicsStepsPerSecond();
+  Tuning tuning;
+  ui::RmlInterface islandInterface(ui.context());
+  IslandContext context(AppContext(input, islandInterface, {}), world, debug, tuning);
+  addEngineOptions(debug, settings, std::string(entry.info.name));
+  std::unique_ptr<Island> island = entry.create();
+  island->start(context);
+  if (auto problem = applyTuning(tuning, readTuning(entry.files))) log::warn("{}", *problem);
+  const float step = 1.0f / island->physicsStepsPerSecond();
   for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) {
-    game.update(context, step);
+    island->update(context, step);
     world.step(step);
   }
 
-  constexpr VkFormat kFormat = VK_FORMAT_R8G8B8A8_SRGB;
-  VkExtent2D size{static_cast<std::uint32_t>(options.width), static_cast<std::uint32_t>(options.height)};
-  render::Renderer renderer(gpu, kFormat, size);
-
-  // The interface, when asked for: the stats overlay and the debug menu, drawn over the picture.
-  bool showUi = options.showStats || options.showDebugMenu;
-  std::unique_ptr<ui::Ui> ui;
+  // The engine's own interface, when asked for: the stats overlay and the debug menu.
   std::unique_ptr<ui::StatsOverlay> statsOverlay;
   std::unique_ptr<ui::DebugMenu> debugMenu;
   std::unique_ptr<stats::SystemMonitor> monitor;
-  std::uint64_t frameNumber = 0;
-  if (showUi) {
-    ui = std::make_unique<ui::Ui>(gpu, kFormat);
-    ui->resize(size, 1.0f);
-    statsOverlay = std::make_unique<ui::StatsOverlay>(ui->context());
-    statsOverlay->setVisible(options.showStats);
-    debugMenu = std::make_unique<ui::DebugMenu>(ui->context(), debug);
-    debugMenu->setOpen(options.showDebugMenu);
-    if (options.showStats) monitor = std::make_unique<stats::SystemMonitor>(stats::GpuIdentity{gpu.vendorId(), gpu.luid()});
+  if (options.showStats) {
+    statsOverlay = std::make_unique<ui::StatsOverlay>(ui.context());
+    monitor = std::make_unique<stats::SystemMonitor>(stats::GpuIdentity{gpu.vendorId(), gpu.luid()});
   }
-  auto overlay = [&](VkCommandBuffer commands) { ui->render(commands, size, frameNumber); };
-  render::Renderer::Overlay drawUi = showUi ? render::Renderer::Overlay(overlay) : render::Renderer::Overlay();
+  debugMenu = std::make_unique<ui::DebugMenu>(ui.context(), debug);
+  debugMenu->setOpen(options.showDebugMenu);
+  std::uint64_t frameNumber = 0;
+  render::Renderer::Overlay drawUi = [&](VkCommandBuffer commands) { ui.render(commands, size, frameNumber); };
 
   // Timed frames, each simulated and drawn in turn: whole frames, and their two halves.
   if (options.timedFrames > 0) {
@@ -65,15 +67,15 @@ int runHeadless(Game& game, const HeadlessOptions& options) {
     auto since = [](Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); };
     for (int frame = 0; frame < options.timedFrames; ++frame) {
       auto start = Clock::now();
-      game.update(context, step);
+      island->update(context, step);
       world.step(step);
       simulating.push_back(since(start));
       auto drawStart = Clock::now();
       render::Scene timed;
-      game.draw(context, timed);
+      island->draw(context, timed);
       if (statsOverlay) {
         statsOverlay->update(step, std::nullopt, std::nullopt, gpu.name());
-        ui->update();
+        ui.update();
       }
       ++frameNumber;
       renderer.drawAndWait(timed, drawUi);
@@ -86,22 +88,18 @@ int runHeadless(Game& game, const HeadlessOptions& options) {
       auto at = [&](double fraction) { return ms[static_cast<std::size_t>(fraction * static_cast<double>(ms.size() - 1))]; };
       log::info("  {:<11} slowest {:6.2f} ms, 99th percentile {:6.2f} ms, median {:6.2f} ms", what, ms.back(), at(0.99), at(0.5));
     };
-    log::info("Timed {} frames at {}x{}{}:", frames.size(), options.width, options.height, showUi ? " with the interface" : "");
+    log::info("Timed {} frames at {}x{}:", frames.size(), options.width, options.height);
     report("frame", frames);
     report("simulating", simulating);
     report("drawing", drawing);
   }
 
   render::Scene scene;
-  game.draw(context, scene);
-  if (showUi) {
-    if (monitor) std::this_thread::sleep_for(std::chrono::milliseconds(600));  // let the monitor take a sample
-    if (statsOverlay) {
-      statsOverlay->update(1.0f / 60.0f, monitor ? monitor->latest() : std::nullopt, std::nullopt, gpu.name(), true);
-    }
-    if (debugMenu) debugMenu->update({}, 0.0f);
-    ui->update();
-  }
+  island->draw(context, scene);
+  if (monitor) std::this_thread::sleep_for(std::chrono::milliseconds(600));  // let the monitor take a sample
+  if (statsOverlay) statsOverlay->update(1.0f / 60.0f, monitor ? monitor->latest() : std::nullopt, std::nullopt, gpu.name(), true);
+  debugMenu->update({}, 0.0f);
+  ui.update();
   ++frameNumber;
   render::Pixels pixels = renderer.capture(scene, drawUi);
   render::writePng(options.output, pixels);
@@ -109,7 +107,8 @@ int runHeadless(Game& game, const HeadlessOptions& options) {
 
   debugMenu.reset();
   statsOverlay.reset();
-  ui.reset();
+  islandInterface.clear();
+  island.reset();
 
   if (gpu.validating()) {
     if (gpu.validationErrors() > 0) {

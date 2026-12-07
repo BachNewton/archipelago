@@ -1,0 +1,43 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace archipelago {
+
+// Runs a command and waits for it. Everything it prints lands in `output`. Returns its exit
+// code, or -1 if it couldn't start.
+int runCommand(const std::vector<std::string>& arguments, std::string& output);
+
+// This program's own executable, and its process id.
+std::filesystem::path currentExecutable();
+unsigned long currentProcessId();
+
+// Lets another process bring its window to the front. Windows only lets the program the
+// player is using pass the front to another, so the launcher passes it to an island it starts,
+// and an island passes it back to the launcher as it quits. Elsewhere this does nothing.
+void allowToTakeFocus(unsigned long processId);
+
+// A program running alongside this one, such as an island the launcher started. It shares this
+// program's console, and keeps running if this one ends first.
+class Process {
+ public:
+  // Throws if the program can't start.
+  explicit Process(const std::vector<std::string>& arguments);
+  ~Process();
+  Process(const Process&) = delete;
+  Process& operator=(const Process&) = delete;
+
+  // Whether it has ended, without waiting.
+  bool finished();
+  int exitCode() const { return exitCode_; }
+  unsigned long id() const;
+
+ private:
+  void* process_ = nullptr;
+  bool finished_ = false;
+  int exitCode_ = 0;
+};
+
+}  // namespace archipelago

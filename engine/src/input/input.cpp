@@ -28,4 +28,10 @@ float Input::value(AxisAction action) const { return state_->axes.at(action.inde
 glm::vec2 Input::value(Axis2DAction action) const { return state_->axes2D.at(action.index).value; }
 Device Input::lastDevice() const { return state_->lastDevice; }
 
+void Input::clear() {
+  state_->buttons.clear();
+  state_->axes.clear();
+  state_->axes2D.clear();
+}
+
 }  // namespace archipelago::input

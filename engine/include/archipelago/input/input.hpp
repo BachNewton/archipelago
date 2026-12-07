@@ -9,7 +9,7 @@
 #include <variant>
 #include <vector>
 
-// Games never ask about particular keys or buttons. They declare actions ("drop a box",
+// Islands never ask about particular keys or buttons. They declare actions ("drop a box",
 // "turn the camera") and bind each one to both keyboard and mouse and a controller. The player
 // uses whichever they like, switching at any moment.
 namespace archipelago::input {
@@ -124,6 +124,8 @@ class Input {
   glm::vec2 value(Axis2DAction action) const;
 
   Device lastDevice() const;
+  // Removes every action, so they can be declared afresh.
+  void clear();
 
   struct State;
 

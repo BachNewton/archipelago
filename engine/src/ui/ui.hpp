@@ -34,6 +34,7 @@ class Ui {
   void handleMouse(const SDL_Event& event, float pixelDensity);
   void update();
   void render(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber);
+  void reloadShader(std::span<const std::uint32_t> spirv) { renderer_->reloadShader(spirv); }
 
  private:
   class System final : public Rml::SystemInterface {

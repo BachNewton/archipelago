@@ -1,4 +1,9 @@
+find_program(ARCHIPELAGO_SLANGC slangc
+  PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/shader-slang"
+  NO_DEFAULT_PATH REQUIRED)
+
 add_library(archipelago_engine STATIC
+  src/core/process.cpp
   src/input/input.cpp
   src/input/input_driver.cpp
   src/physics/world.cpp
@@ -8,11 +13,16 @@ add_library(archipelago_engine STATIC
   src/render/renderer.cpp
   src/render/vma.cpp
   src/render/resources.cpp
+  src/render/shader_code.cpp
+  src/runtime/app_runtime.cpp
   src/runtime/headless.cpp
+  src/runtime/tuning_loader.cpp
   src/runtime/windowed.cpp
   src/stats/system_monitor.cpp
   src/ui/debug_menu.cpp
+  src/ui/rml_interface.cpp
   src/ui/graph_element.cpp
+  src/ui/notices.cpp
   src/ui/stats_overlay.cpp
   src/ui/ui.cpp
   src/ui/ui_renderer.cpp
@@ -31,7 +41,18 @@ target_include_directories(archipelago_engine
 
 target_link_libraries(archipelago_engine
   PUBLIC glm::glm
-  PRIVATE SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator Jolt::Jolt RmlUi::RmlUi Threads::Threads)
+  PRIVATE SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator Jolt::Jolt RmlUi::RmlUi tomlplusplus::tomlplusplus
+          Threads::Threads ${CMAKE_DL_LIBS})
+
+if(ARCHIPELAGO_DEV)
+  target_sources(archipelago_engine PRIVATE src/runtime/dev_watcher.cpp)
+  # How a running island recompiles shaders when they change.
+  target_compile_definitions(archipelago_engine
+    PUBLIC ARCHIPELAGO_DEV
+    PRIVATE ARCHIPELAGO_BINARY_DIR="${CMAKE_BINARY_DIR}"
+            ARCHIPELAGO_SLANGC="${ARCHIPELAGO_SLANGC}"
+            ARCHIPELAGO_ENGINE_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+endif()
 
 target_compile_definitions(archipelago_engine
   PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE

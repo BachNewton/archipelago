@@ -1,11 +1,14 @@
 #include "build_contents.hpp"
+#include "launcher.hpp"
 
 #include <archipelago/core/log.hpp>
+#include <archipelago/core/process.hpp>
 #include <archipelago/engine/runtime.hpp>
 
 #include <charconv>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -18,10 +21,13 @@ using namespace archipelago;
 
 constexpr const char* kUsage = R"(Usage: archipelago [options]
 
-Opens the build's first project in a window.
+Opens the launcher, which starts each island in its own window. A build with one island opens
+that island directly.
 
-  --project <slug>      open this project instead
-  --headless            render one frame to a PNG, with no window
+  --island <slug>      open this island on its own, without the launcher
+  --launch <slug>       open the launcher and start this island from it straight away
+  --return-focus-to <process id>  on quitting, let that process come to the front (the launcher passes its own)
+  --headless            render one frame to a PNG, with no window (the launcher, or --island)
   --frames <n>          headless: simulate this many physics steps first (default 150)
   --size <width>x<height>  headless: the picture's size (default 1280x720)
   --out <file.png>      headless: where to write the picture (default frame.png)
@@ -31,16 +37,19 @@ Opens the build's first project in a window.
   --gpu <name>          prefer the GPU whose name contains this
   --validation          check rendering with Vulkan's validation layer and fail on any error
   --no-validation       skip that check (it runs by default in debug builds)
-  --list-projects       list the projects in this build
+  --list-islands       list the islands in this build
   --help                show this
 )";
 
 struct Arguments {
-  std::string project;
+  std::string island;
+  std::string launch;
+  unsigned long returnFocusTo = 0;
   bool headless = false;
   bool listProjects = false;
   HeadlessOptions headlessOptions;
   GraphicsOptions graphics;
+  std::vector<std::string> graphicsArguments;  // passed on to the islands the launcher starts
 };
 
 int parseInt(std::string_view text, const char* what) {
@@ -69,8 +78,12 @@ std::optional<Arguments> parse(int argc, char** argv) {
     if (arg == "--help" || arg == "-h") {
       std::fputs(kUsage, stdout);
       return std::nullopt;
-    } else if (arg == "--project") {
-      arguments.project = value();
+    } else if (arg == "--island") {
+      arguments.island = value();
+    } else if (arg == "--launch") {
+      arguments.launch = value();
+    } else if (arg == "--return-focus-to") {
+      arguments.returnFocusTo = static_cast<unsigned long>(parseInt(value(), "--return-focus-to"));
     } else if (arg == "--headless") {
       arguments.headless = true;
     } else if (arg == "--frames") {
@@ -91,11 +104,14 @@ std::optional<Arguments> parse(int argc, char** argv) {
       arguments.headlessOptions.timedFrames = parseInt(value(), "--time");
     } else if (arg == "--gpu") {
       arguments.graphics.gpu = value();
+      arguments.graphicsArguments.insert(arguments.graphicsArguments.end(), {"--gpu", arguments.graphics.gpu});
     } else if (arg == "--validation") {
       arguments.graphics.validation = true;
+      arguments.graphicsArguments.emplace_back("--validation");
     } else if (arg == "--no-validation") {
       arguments.graphics.validation = false;
-    } else if (arg == "--list-projects") {
+      arguments.graphicsArguments.emplace_back("--no-validation");
+    } else if (arg == "--list-islands") {
       arguments.listProjects = true;
     } else {
       throw std::runtime_error("Unknown option " + std::string(arg) + ". Try --help.");
@@ -105,14 +121,31 @@ std::optional<Arguments> parse(int argc, char** argv) {
   return arguments;
 }
 
-const Project& findProject(std::string_view slug) {
-  auto projects = build::projects();
-  if (slug.empty()) return projects.front();
-  for (const Project& project : projects) {
-    if (project.info.slug == slug) return project;
+IslandEntry findIsland(std::string_view slug) {
+  for (const IslandEntry& island : build::islands()) {
+    if (island.info.slug == slug) return island;
   }
-  throw std::runtime_error("This build has no project '" + std::string(slug) + "'. Try --list-projects.");
+  throw std::runtime_error("This build has no island '" + std::string(slug) + "'. Try --list-islands.");
 }
+
+#if defined(ARCHIPELAGO_DEV)
+// A running program can't be rebuilt over, so in a development build the launcher runs from a
+// copy of the app. Returns true when this process started that copy and should end.
+bool continueFromCopy(int argc, char** argv) {
+  std::filesystem::path self = currentExecutable();
+  std::filesystem::path built = ARCHIPELAGO_BUILT_EXECUTABLE;
+  std::error_code error;
+  if (!std::filesystem::equivalent(self, built, error)) return false;
+  std::filesystem::path copy = built.parent_path() / "launcher" / built.filename();
+  std::filesystem::create_directories(copy.parent_path());
+  std::filesystem::copy_file(built, copy, std::filesystem::copy_options::overwrite_existing, error);
+  if (error) throw std::runtime_error("Couldn't copy the launcher (is one already running?): " + error.message());
+  std::vector<std::string> arguments{copy.string()};
+  arguments.insert(arguments.end(), argv + 1, argv + argc);
+  Process launcher(arguments);
+  return true;
+}
+#endif
 
 }  // namespace
 
@@ -121,22 +154,40 @@ int main(int argc, char** argv) {
     std::optional<Arguments> arguments = parse(argc, argv);
     if (!arguments) return 0;
     if (arguments->listProjects) {
-      for (const Project& project : build::projects()) log::info("{}  {}", project.info.slug, project.info.name);
+      for (const IslandEntry& island : build::islands()) {
+        const char* kind = island.info.kind == IslandKind::Game ? "game" : island.info.kind == IslandKind::Demo ? "demo" : "tool";
+        log::info("{}  {} ({})", island.info.slug, island.info.name, kind);
+      }
       return 0;
     }
 
-    const Project& project = findProject(arguments->project);
-    std::unique_ptr<Game> game = project.create();
-    if (arguments->headless) {
-      arguments->headlessOptions.projectName = project.info.name;
-      return runHeadless(*game, arguments->headlessOptions);
+    // One island on its own: asked for, or the build's only one. Otherwise, the launcher.
+    std::optional<IslandEntry> island;
+    if (!arguments->island.empty()) {
+      island = findIsland(arguments->island);
+    } else if (build::islands().size() == 1) {
+      island = build::islands().front();
     }
 
     WindowOptions window;
     window.title = std::string(build::name());
-    window.projectName = project.info.name;
     window.graphics = arguments->graphics;
-    return runWindowed(*game, window);
+    window.returnFocusTo = arguments->returnFocusTo;
+    if (island) {
+      window.title += " — " + std::string(island->info.name);
+      if (arguments->headless) return runHeadless(*island, arguments->headlessOptions);
+      return runWindowed(*island, window);
+    }
+
+#if defined(ARCHIPELAGO_DEV)
+    if (!arguments->headless && continueFromCopy(argc, argv)) return 0;
+    std::filesystem::path islandExecutable = ARCHIPELAGO_BUILT_EXECUTABLE;
+#else
+    std::filesystem::path islandExecutable = currentExecutable();
+#endif
+    std::unique_ptr<App> home = launcher::create({islandExecutable, arguments->graphicsArguments, arguments->launch});
+    if (arguments->headless) return runHeadless(*home, arguments->headlessOptions);
+    return runWindowed(*home, window);
   } catch (const std::exception& error) {
     log::error("{}", error.what());
     return 1;

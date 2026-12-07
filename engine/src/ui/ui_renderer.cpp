@@ -1,14 +1,11 @@
 #include "ui/ui_renderer.hpp"
 
 #include "render/renderer.hpp"
+#include "render/shader_code.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-namespace archipelago::shaders {
-extern const unsigned char ui[];
-extern const std::size_t ui_size;
-}  // namespace archipelago::shaders
 
 namespace archipelago::ui {
 namespace {
@@ -22,7 +19,7 @@ constexpr std::uint32_t kMaxTextures = 256;
 
 }  // namespace
 
-UiRenderer::UiRenderer(render::Gpu& gpu, VkFormat colorFormat) : gpu_(gpu) {
+UiRenderer::UiRenderer(render::Gpu& gpu, VkFormat colorFormat) : gpu_(gpu), colorFormat_(colorFormat) {
   VkDevice device = gpu_.device();
 
   VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -47,7 +44,7 @@ UiRenderer::UiRenderer(render::Gpu& gpu, VkFormat colorFormat) : gpu_(gpu) {
   samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
   render::check(vkCreateSampler(device, &samplerInfo, nullptr, &sampler_), "Creating the UI sampler");
 
-  createPipeline(colorFormat);
+  createPipeline(render::shaderCode("ui"));
 
   const Rml::byte white[4] = {255, 255, 255, 255};
   white_ = createTexture(white, 1, 1);
@@ -68,11 +65,18 @@ UiRenderer::~UiRenderer() {
   vkDestroyDescriptorSetLayout(device, setLayout_, nullptr);
 }
 
-void UiRenderer::createPipeline(VkFormat colorFormat) {
+void UiRenderer::reloadShader(std::span<const std::uint32_t> spirv) {
+  vkDeviceWaitIdle(gpu_.device());
+  vkDestroyPipeline(gpu_.device(), pipeline_, nullptr);
+  vkDestroyPipelineLayout(gpu_.device(), pipelineLayout_, nullptr);
+  createPipeline(spirv);
+}
+
+void UiRenderer::createPipeline(std::span<const std::uint32_t> spirv) {
   VkDevice device = gpu_.device();
   VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-  moduleInfo.codeSize = shaders::ui_size;
-  moduleInfo.pCode = reinterpret_cast<const std::uint32_t*>(shaders::ui);
+  moduleInfo.codeSize = spirv.size_bytes();
+  moduleInfo.pCode = spirv.data();
   VkShaderModule module;
   render::check(vkCreateShaderModule(device, &moduleInfo, nullptr, &module), "Loading UI shaders");
 
@@ -135,7 +139,7 @@ void UiRenderer::createPipeline(VkFormat colorFormat) {
 
   VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
   rendering.colorAttachmentCount = 1;
-  rendering.pColorAttachmentFormats = &colorFormat;
+  rendering.pColorAttachmentFormats = &colorFormat_;
 
   VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   info.pNext = &rendering;
@@ -200,7 +204,7 @@ void UiRenderer::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
 }
 
 Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i&, const Rml::String&) {
-  return 0;  // images from files arrive with game assets
+  return 0;  // images from files arrive with island assets
 }
 
 Rml::TextureHandle UiRenderer::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) {

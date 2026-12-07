@@ -1,0 +1,86 @@
+#pragma once
+
+#include <archipelago/engine/app.hpp>
+#include <archipelago/engine/debug_options.hpp>
+#include <archipelago/engine/tuning.hpp>
+#include <archipelago/physics/world.hpp>
+#include <archipelago/render/scene.hpp>
+
+#include <memory>
+#include <string_view>
+
+namespace archipelago {
+
+// What an island gets from the engine while it runs: everything an app gets, and its world.
+class IslandContext : public AppContext {
+ public:
+  IslandContext(AppContext app, physics::World& physics, DebugOptions& debug, Tuning& tuning)
+      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning) {}
+
+  physics::World& physics() { return physics_; }
+  DebugOptions& debug() { return debug_; }
+  Tuning& tuning() { return tuning_; }
+
+ private:
+  physics::World& physics_;
+  DebugOptions& debug_;
+  Tuning& tuning_;
+};
+
+class Island {
+ public:
+  virtual ~Island() = default;
+
+  // Called once: declare the island's input actions, debug options and tuning values, and build its
+  // starting world.
+  virtual void start(IslandContext& context) = 0;
+  // Called every frame with the time since the previous one. Physics steps on its own, at a
+  // fixed rate, after this.
+  virtual void update(IslandContext& context, float seconds) = 0;
+  // Describe what to draw this frame.
+  virtual void draw(IslandContext& context, render::Scene& scene) = 0;
+
+  // How many times a second physics steps. Higher rates react sooner and keep fast collisions
+  // stable; lower rates cost less. Drawing blends between steps, so motion is even at any rate.
+  virtual float physicsStepsPerSecond() const { return 60.0f; }
+};
+
+// What an island is meant to be. The three work the same way; the kind says the intent, and a
+// island can change kind as it grows.
+enum class IslandKind { Game, Demo, Tool };
+
+struct IslandInfo {
+  std::string_view slug;
+  std::string_view name;
+  IslandKind kind;
+};
+
+// An island's files, filled in by the build.
+struct IslandFiles {
+  std::string_view folder;  // islands/<slug> in development builds, to watch; empty in released ones
+  std::string_view tuning;  // the tuning.toml it was built with
+};
+
+// An island as a build lists it: what it's called, how to start it, and its files.
+struct IslandEntry {
+  IslandInfo info;
+  std::unique_ptr<Island> (*create)();
+  IslandFiles files;
+};
+
+}  // namespace archipelago
+
+// Registers an island, once, in one of its source files, outside any namespace. Its kind is
+// Island, Demo or Tool:
+//
+//   ARCHIPELAGO_ISLAND(sandbox, "Sandbox", Demo, archipelago::sandbox::Sandbox)
+#define ARCHIPELAGO_ISLAND(slug, name, kind, IslandType)                                                             \
+  namespace archipelago::island_files {                                                                            \
+  IslandFiles slug();                                                                                              \
+  }                                                                                                                 \
+  namespace archipelago::islands {                                                                                 \
+  IslandEntry slug() {                                                                                                  \
+    return {{#slug, name, IslandKind::kind}, [] { return std::unique_ptr<Island>(new IslandType()); },                \
+            island_files::slug()};                                                                                 \
+  }                                                                                                                 \
+  }

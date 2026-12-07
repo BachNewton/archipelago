@@ -1,4 +1,4 @@
 {
   "name": "The Archipelago",
-  "projects": ["sandbox"]
+  "islands": ["sandbox", "dominoes"]
 }

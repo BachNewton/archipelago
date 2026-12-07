@@ -1,0 +1,139 @@
+// Runs an app: a window with UI documents over a plain background, and input. No 3D scene,
+// physics, stats overlay or debug menu.
+
+#include <archipelago/core/log.hpp>
+#include <archipelago/core/process.hpp>
+#include <archipelago/engine/runtime.hpp>
+
+#include "input/input_driver.hpp"
+#include "render/gpu.hpp"
+#include "render/png.hpp"
+#include "render/presenter.hpp"
+#include "render/renderer.hpp"
+#include "runtime/window_support.hpp"
+#include "ui/rml_interface.hpp"
+#include "ui/ui.hpp"
+
+#include <SDL3/SDL_vulkan.h>
+
+#include <memory>
+#include <string>
+
+namespace archipelago {
+namespace {
+
+constexpr Uint32 kHiddenPollMilliseconds = 50;  // how often a hidden app looks for something to do
+
+int finish(const render::Gpu& gpu, int exitCode) {
+  if (gpu.validating() && gpu.validationErrors() > 0) {
+    log::error("Vulkan validation reported {} error(s).", gpu.validationErrors());
+    return 1;
+  }
+  return exitCode;
+}
+
+}  // namespace
+
+int runWindowed(App& app, const WindowOptions& options) {
+  SdlSession sdl;
+  std::unique_ptr<SDL_Window, WindowDeleter> window(SDL_CreateWindow(
+      options.title.c_str(), options.width, options.height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+  if (!window) throw std::runtime_error(std::string("Opening the window: ") + SDL_GetError());
+  SDL_RaiseWindow(window.get());
+
+  Uint32 extensionCount = 0;
+  const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
+  if (!extensions) throw std::runtime_error(std::string("Vulkan can't draw in this window: ") + SDL_GetError());
+  render::Gpu gpu({.instanceExtensions = {extensions, extensions + extensionCount},
+                   .validation = options.graphics.validation,
+                   .preferredGpu = options.graphics.gpu});
+  VkSurfaceKHR surface = VK_NULL_HANDLE;
+  if (!SDL_Vulkan_CreateSurface(window.get(), gpu.instance(), nullptr, &surface)) {
+    throw std::runtime_error(std::string("Connecting Vulkan to the window: ") + SDL_GetError());
+  }
+  struct SurfaceGuard {
+    VkInstance instance;
+    VkSurfaceKHR surface;
+    ~SurfaceGuard() { SDL_Vulkan_DestroySurface(instance, surface, nullptr); }
+  } surfaceGuard{gpu.instance(), surface};
+  gpu.createDevice(surface);
+
+  int exitCode = 0;
+  {
+    render::Presenter presenter(gpu, surface, pixelSize(window.get()));
+    render::Renderer renderer(gpu, presenter.format(), presenter.extent().width > 0 ? presenter.extent() : VkExtent2D{1, 1},
+                              render::Renderer::Mode::InterfaceOnly);
+    ui::Ui ui(gpu, presenter.format());
+    ui::RmlInterface interface(ui.context());
+    input::Input input;
+    input::InputDriver driver(window.get());
+    AppContext context(input, interface, AppContext::Window{[&](bool visible) { setWindowVisible(window.get(), visible); },
+                                                       [&] { return windowFocused(window.get()); }});
+    app.start(context);
+
+    Uint64 previous = SDL_GetTicksNS();
+    std::uint64_t frameNumber = 0;
+    bool running = true;
+    while (running && !context.quitRequested()) {
+      SDL_Event event;
+      while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT) running = false;
+        handleFullscreenKeys(event, window.get());
+        // A button still down from another window, such as an island that just quit, isn't a new press.
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) driver.block(input);
+        if (isMouseEvent(event)) ui.handleMouse(event, SDL_GetWindowPixelDensity(window.get()));
+        driver.handle(event);
+      }
+      Uint64 now = SDL_GetTicksNS();
+      float seconds = static_cast<float>(now - previous) / 1e9f;
+      previous = now;
+
+      driver.resolve(input, seconds);
+      driver.endFrame();
+      app.update(context, seconds);
+
+      VkExtent2D pixels = pixelSize(window.get());
+      if (windowShowsNothing(window.get(), pixels)) {
+        SDL_Delay(kHiddenPollMilliseconds);
+        continue;
+      }
+      ui.resize(pixels, SDL_GetWindowDisplayScale(window.get()));
+      ui.update();
+      render::Scene scene;
+      scene.skyColor = app.background();
+      ++frameNumber;
+      presenter.present(renderer, scene, pixels, [&](VkCommandBuffer commands) { ui.render(commands, renderer.size(), frameNumber); });
+    }
+    vkDeviceWaitIdle(gpu.device());
+    if (options.returnFocusTo) allowToTakeFocus(options.returnFocusTo);
+    exitCode = context.exitCode();
+  }
+  return finish(gpu, exitCode);
+}
+
+int runHeadless(App& app, const HeadlessOptions& options) {
+  render::Gpu gpu({.validation = options.graphics.validation, .preferredGpu = options.graphics.gpu});
+  gpu.createDevice(VK_NULL_HANDLE);
+  constexpr VkFormat kFormat = VK_FORMAT_R8G8B8A8_SRGB;
+  VkExtent2D size{static_cast<std::uint32_t>(options.width), static_cast<std::uint32_t>(options.height)};
+  {
+    render::Renderer renderer(gpu, kFormat, size, render::Renderer::Mode::InterfaceOnly);
+    ui::Ui ui(gpu, kFormat);
+    ui.resize(size, 1.0f);
+    ui::RmlInterface interface(ui.context());
+    input::Input input;
+    AppContext context(input, interface, AppContext::Window{});
+    app.start(context);
+    for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) app.update(context, 1.0f / 60.0f);
+    ui.update();
+    render::Scene scene;
+    scene.skyColor = app.background();
+    render::Pixels pixels = renderer.capture(scene, [&](VkCommandBuffer commands) { ui.render(commands, size, 1); });
+    render::writePng(options.output, pixels);
+    log::info("Rendered frame {} ({}x{}) to {}", options.frames, options.width, options.height, options.output.string());
+  }
+  if (gpu.validating() && gpu.validationErrors() == 0) log::info("Vulkan validation: no errors.");
+  return finish(gpu, 0);
+}
+
+}  // namespace archipelago

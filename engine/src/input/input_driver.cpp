@@ -151,6 +151,10 @@ void InputDriver::resolve(Input& input, float seconds) {
                         },
                         binding);
     });
+    if (action.blocked) {
+      action.blocked = held;
+      held = false;
+    }
     action.pressed = held && !action.held;
     action.held = held;
   }
@@ -193,9 +197,19 @@ void InputDriver::resolve(Input& input, float seconds) {
 void InputDriver::idle(Input& input) {
   Input::State& state = *input.state_;
   state.lastDevice = lastDevice_;
-  for (ButtonActionState& action : state.buttons) action.held = action.pressed = false;
+  for (ButtonActionState& action : state.buttons) {
+    action.held = action.pressed = false;
+    action.blocked = true;
+  }
   for (AxisActionState& action : state.axes) action.value = 0.0f;
   for (Axis2DActionState& action : state.axes2D) action.value = glm::vec2(0.0f);
+}
+
+void InputDriver::block(Input& input) {
+  for (ButtonActionState& action : input.state_->buttons) {
+    action.held = action.pressed = false;
+    action.blocked = true;
+  }
 }
 
 void InputDriver::endFrame() {

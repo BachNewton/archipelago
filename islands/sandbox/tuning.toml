@@ -1,0 +1,11 @@
+# The sandbox's tuning values. Saving this file changes them in the running app.
+
+[camera]
+turn_speed = 1.8          # radians a second, from the keys
+stick_turn_speed = 2.4    # radians a second, from a stick at full tilt
+mouse_turn = 0.005        # radians per pixel the mouse moves
+zoom_speed = 14.0         # meters a second, from keys and triggers
+
+[world]
+floor_color = [0.42, 0.42, 0.40]
+thrown_color = [0.85, 0.08, 0.06]

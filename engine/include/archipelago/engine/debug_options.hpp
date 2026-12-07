@@ -7,15 +7,15 @@
 
 namespace archipelago {
 
-// The options a game adds to the debug menu, which opens with ~ (or both stick buttons together
-// on a controller) in every game. Each option is one line and points at the game's own variable,
+// The options an island adds to the debug menu, which opens with ~ (or both stick buttons together
+// on a controller) in every island. Each option is one line and points at the island's own variable,
 // so the menu changes it directly:
 //
 //   debug.toggle("Show colliders", showColliders_);
 //   debug.slider("Gravity", gravity_, 0.0f, 30.0f, 0.5f);
 //   debug.button("Rebuild the level", [this] { rebuildRequested_ = true; });
 //
-// The variables must outlive the game's run.
+// The variables must outlive the island's run.
 class DebugOptions {
  public:
   enum class Kind : std::uint8_t { Section, Toggle, Slider, Button };
@@ -42,6 +42,7 @@ class DebugOptions {
   }
 
   const std::vector<Option>& options() const { return options_; }
+  void clear() { options_.clear(); }
 
  private:
   std::vector<Option> options_;

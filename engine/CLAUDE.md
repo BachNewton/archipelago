@@ -1,0 +1,18 @@
+# Engine
+
+Islands and the client use only `include/archipelago/`; everything in `src/` is private.
+An island is an `Island` (a 3D world); an `App` is interface only, like the launcher.
+
+- Every island gets the same debug tools: the debug menu on ~ (both stick buttons on a
+  controller), holding the engine's options and the island's own, one line each
+  (`DebugOptions`); and the stats overlay, styled after three.js's stats panel. The
+  overlay shows the app's own share next to the machine's total, and its numbers change
+  only twice a second with steady graph scales: the owner found per-frame numbers
+  unreadable.
+- Physics steps at a fixed rate each island chooses (60 unless it says otherwise).
+  Drawing blends between the last two steps and smooths measured frame times, so motion is
+  even at any frame rate. `tests/motion_smoothness.cpp` checks this: run it after touching
+  the frame loop.
+- In the dev build, shaders are read from the build's files rather than embedded, so a
+  running island recompiles them when saved; tuning files reload the same way.
+- Rendering runs clean under `--validation`; keep it reporting no errors.

@@ -1,6 +1,7 @@
 #pragma once
 
-#include <archipelago/engine/game.hpp>
+#include <archipelago/engine/app.hpp>
+#include <archipelago/engine/island.hpp>
 
 #include <filesystem>
 #include <string>
@@ -14,7 +15,7 @@ struct GraphicsOptions {
 
 struct WindowOptions {
   std::string title;
-  std::string projectName;  // titles the game's section of the debug menu
+  unsigned long returnFocusTo = 0;  // a process to hand the front to on quitting, such as the launcher
   int width = 1280;
   int height = 720;
   GraphicsOptions graphics;
@@ -31,15 +32,23 @@ struct HeadlessOptions {
   int timedFrames = 0;
   bool showStats = false;      // draw the stats overlay, fed with the timed frames if any
   bool showDebugMenu = false;  // draw the debug menu, open
-  std::string projectName;
   GraphicsOptions graphics;
 };
 
-// Runs a game in a window until the player quits. Returns the process exit code.
-int runWindowed(Game& game, const WindowOptions& options);
+// Runs an island in a window until it quits. Returns the process exit code: the island's own, or
+// nonzero if anything failed, including any validation error.
+int runWindowed(const IslandEntry& island, const WindowOptions& options);
 
-// Runs a game with no window for a set number of frames, then renders the last one to a PNG.
+// Runs an island with no window for a set number of frames, then renders the last one to a PNG.
 // Returns the process exit code: nonzero if anything failed, including any validation error.
-int runHeadless(Game& game, const HeadlessOptions& options);
+int runHeadless(const IslandEntry& island, const HeadlessOptions& options);
+
+// The same for an app, such as the launcher: a window with its interface and nothing else.
+int runWindowed(App& app, const WindowOptions& options);
+int runHeadless(App& app, const HeadlessOptions& options);
+
+// The exit code of an island that asks to be started again with the latest code: F5, or the debug
+// menu, in a development build. The launcher rebuilds and starts it again.
+inline constexpr int kRestartExitCode = 75;
 
 }  // namespace archipelago

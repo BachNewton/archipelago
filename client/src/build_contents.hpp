@@ -1,6 +1,6 @@
 #pragma once
 
-#include <archipelago/engine/game.hpp>
+#include <archipelago/engine/island.hpp>
 
 #include <span>
 #include <string_view>
@@ -9,6 +9,6 @@
 namespace archipelago::build {
 
 std::string_view name();
-std::span<const Project> projects();
+std::span<const IslandEntry> islands();
 
 }  // namespace archipelago::build

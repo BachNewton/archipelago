@@ -17,6 +17,7 @@
     "glm",
     "stb",
     "rmlui",
+    "tomlplusplus",
     { "name": "shader-slang", "host": true },
     { "name": "vulkan-validationlayers", "host": true }
   ]

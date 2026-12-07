@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace archipelago::render {
@@ -24,7 +25,11 @@ class Renderer {
  public:
   static constexpr std::uint32_t kFramesInFlight = 2;
 
-  Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size);
+  // A scene renderer draws the 3D scene; an interface-only one just clears to the scene's sky
+  // color, for an app that's only UI, and sets up nothing for 3D.
+  enum class Mode { Scene, InterfaceOnly };
+
+  Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode = Mode::Scene);
   ~Renderer();
   Renderer(const Renderer&) = delete;
   Renderer& operator=(const Renderer&) = delete;
@@ -42,6 +47,9 @@ class Renderer {
   void record(VkCommandBuffer commands, std::uint32_t frame, const Scene& scene, const Overlay& overlay = {});
   VkImage image() const { return resolved_.image; }
 
+  // Replaces the lit shader with a recompiled one. Waits for the GPU to be idle.
+  void reloadShader(std::span<const std::uint32_t> spirv);
+
   // Draws `scene` and reads the picture back.
   Pixels capture(const Scene& scene, const Overlay& overlay = {});
   // Draws `scene` and waits for the GPU to finish, without reading the picture back.
@@ -50,9 +58,12 @@ class Renderer {
  private:
   void createTargets();
   void destroyTargets();
-  void createPipeline();
+  void createPipeline(std::span<const std::uint32_t> spirv);
+
+  void recordInterfaceOnly(VkCommandBuffer commands, const Scene& scene, const Overlay& overlay);
 
   Gpu& gpu_;
+  Mode mode_;
   VkFormat colorFormat_;
   VkFormat depthFormat_ = VK_FORMAT_D32_SFLOAT;
   VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;

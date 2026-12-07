@@ -6,6 +6,7 @@
 #include <RmlUi/Core/RenderInterface.h>
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace archipelago::ui {
@@ -22,6 +23,9 @@ class UiRenderer final : public Rml::RenderInterface {
   // releases are kept until the GPU has finished every frame that might still use them.
   void begin(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber);
   void end();
+
+  // Replaces the UI shader with a recompiled one. Waits for the GPU to be idle.
+  void reloadShader(std::span<const std::uint32_t> spirv);
 
   Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) override;
   void RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture) override;
@@ -48,7 +52,7 @@ class UiRenderer final : public Rml::RenderInterface {
     Texture* texture = nullptr;
   };
 
-  void createPipeline(VkFormat colorFormat);
+  void createPipeline(std::span<const std::uint32_t> spirv);
   Texture* createTexture(const Rml::byte* rgba, std::uint32_t width, std::uint32_t height);
   void destroy(Geometry* geometry);
   void destroy(Texture* texture);
@@ -60,6 +64,7 @@ class UiRenderer final : public Rml::RenderInterface {
   VkSampler sampler_ = VK_NULL_HANDLE;
   VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
+  VkFormat colorFormat_;
   Texture* white_ = nullptr;  // for untextured geometry
 
   VkCommandBuffer commands_ = VK_NULL_HANDLE;

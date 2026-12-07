@@ -43,7 +43,7 @@ class World {
   // Where a body is shown: blended between its last two steps, so motion looks even at any
   // frame rate, however it lines up with the steps.
   Pose pose(Body body) const;
-  // Where the simulation has a body as of its latest step, for game rules.
+  // Where the simulation has a body as of its latest step, for island rules.
   Pose simulatedPose(Body body) const;
 
   void step(float seconds);

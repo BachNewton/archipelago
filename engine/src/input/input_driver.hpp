@@ -9,7 +9,7 @@
 namespace archipelago::input {
 
 // Reads SDL's keyboard, mouse and controller events and works out the values of Inputs' actions
-// from them. Several Inputs can share it: the game's, and the engine's own.
+// from them. Several Inputs can share it: the island's, and the engine's own.
 class InputDriver {
  public:
   explicit InputDriver(SDL_Window* window);
@@ -21,7 +21,11 @@ class InputDriver {
   // Works out every action's value for this frame from the devices' current state.
   void resolve(Input& input, float seconds);
   // Leaves every action released and still, for a frame in which something else has the input.
+  // Buttons held meanwhile count again only once released and pressed anew.
   void idle(Input& input);
+  // Makes buttons held right now count only once released and pressed anew: for when the
+  // window comes back to the front with a button already down.
+  void block(Input& input);
   // Finishes the frame, once every Input has been resolved or idled.
   void endFrame();
 

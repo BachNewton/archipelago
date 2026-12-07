@@ -1,15 +1,13 @@
 #include "render/renderer.hpp"
 
+#include "render/shader_code.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
 
-namespace archipelago::shaders {
-extern const unsigned char lit[];
-extern const std::size_t lit_size;
-}  // namespace archipelago::shaders
 
 namespace archipelago::render {
 namespace {
@@ -56,7 +54,12 @@ void buildCube(std::vector<Vertex>& vertices, std::vector<std::uint16_t>& indice
 
 }  // namespace
 
-Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size) : gpu_(gpu), colorFormat_(colorFormat), size_(size) {
+Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
+    : gpu_(gpu), mode_(mode), colorFormat_(colorFormat), size_(size) {
+  if (mode_ == Mode::InterfaceOnly) {
+    createTargets();
+    return;
+  }
   VkPhysicalDeviceProperties properties;
   vkGetPhysicalDeviceProperties(gpu_.physicalDevice(), &properties);
   VkSampleCountFlags supported = properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts;
@@ -74,7 +77,7 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size) : gpu_(gpu),
   vmaFlushAllocation(gpu_.allocator(), cubeVertices_.allocation, 0, VK_WHOLE_SIZE);
   vmaFlushAllocation(gpu_.allocator(), cubeIndices_.allocation, 0, VK_WHOLE_SIZE);
 
-  createPipeline();
+  createPipeline(shaderCode("lit"));
   createTargets();
 }
 
@@ -84,8 +87,8 @@ Renderer::~Renderer() {
   for (GpuBuffer& buffer : instances_) destroyBuffer(gpu_, buffer);
   destroyBuffer(gpu_, cubeVertices_);
   destroyBuffer(gpu_, cubeIndices_);
-  vkDestroyPipeline(gpu_.device(), pipeline_, nullptr);
-  vkDestroyPipelineLayout(gpu_.device(), pipelineLayout_, nullptr);
+  if (pipeline_) vkDestroyPipeline(gpu_.device(), pipeline_, nullptr);
+  if (pipelineLayout_) vkDestroyPipelineLayout(gpu_.device(), pipelineLayout_, nullptr);
 }
 
 void Renderer::resize(VkExtent2D size) {
@@ -97,6 +100,11 @@ void Renderer::resize(VkExtent2D size) {
 }
 
 void Renderer::createTargets() {
+  if (mode_ == Mode::InterfaceOnly) {
+    resolved_ = createImage(gpu_, colorFormat_, size_, VK_SAMPLE_COUNT_1_BIT,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    return;
+  }
   if (samples_ != VK_SAMPLE_COUNT_1_BIT) {
     multisampled_ = createImage(gpu_, colorFormat_, size_, samples_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
                                 VK_IMAGE_ASPECT_COLOR_BIT);
@@ -113,12 +121,20 @@ void Renderer::destroyTargets() {
   destroyImage(gpu_, depth_);
 }
 
-void Renderer::createPipeline() {
+void Renderer::reloadShader(std::span<const std::uint32_t> spirv) {
+  if (mode_ == Mode::InterfaceOnly) return;
+  vkDeviceWaitIdle(gpu_.device());
+  vkDestroyPipeline(gpu_.device(), pipeline_, nullptr);
+  vkDestroyPipelineLayout(gpu_.device(), pipelineLayout_, nullptr);
+  createPipeline(spirv);
+}
+
+void Renderer::createPipeline(std::span<const std::uint32_t> spirv) {
   VkDevice device = gpu_.device();
 
   VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-  moduleInfo.codeSize = shaders::lit_size;
-  moduleInfo.pCode = reinterpret_cast<const std::uint32_t*>(shaders::lit);
+  moduleInfo.codeSize = spirv.size_bytes();
+  moduleInfo.pCode = spirv.data();
   VkShaderModule module;
   check(vkCreateShaderModule(device, &moduleInfo, nullptr, &module), "Loading shaders");
 
@@ -206,7 +222,39 @@ void Renderer::createPipeline() {
   vkDestroyShaderModule(device, module, nullptr);
 }
 
+void Renderer::recordInterfaceOnly(VkCommandBuffer commands, const Scene& scene, const Overlay& overlay) {
+  imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+               VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+  VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  color.imageView = resolved_.view;
+  color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  color.clearValue.color = {{scene.skyColor.r, scene.skyColor.g, scene.skyColor.b, 1.0f}};
+  VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  rendering.renderArea = {{0, 0}, size_};
+  rendering.layerCount = 1;
+  rendering.colorAttachmentCount = 1;
+  rendering.pColorAttachments = &color;
+  vkCmdBeginRendering(commands, &rendering);
+  VkViewport viewport{0.0f, 0.0f, static_cast<float>(size_.width), static_cast<float>(size_.height), 0.0f, 1.0f};
+  VkRect2D scissor{{0, 0}, size_};
+  vkCmdSetViewport(commands, 0, 1, &viewport);
+  vkCmdSetScissor(commands, 0, 1, &scissor);
+  if (overlay) overlay(commands);
+  vkCmdEndRendering(commands);
+  imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+}
+
 void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene& scene, const Overlay& overlay) {
+  if (mode_ == Mode::InterfaceOnly) {
+    recordInterfaceOnly(commands, scene, overlay);
+    return;
+  }
   // This frame's instance data, growing the buffer when the scene outgrows it.
   GpuBuffer& instances = instances_[frame % kFramesInFlight];
   VkDeviceSize needed = std::max<std::size_t>(scene.boxes.size(), 1) * sizeof(Instance);

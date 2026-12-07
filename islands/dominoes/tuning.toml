@@ -1,0 +1,6 @@
+# The dominoes' tuning values. Saving this file changes them in the running island.
+
+[dominoes]
+push = 1.2        # how hard the first domino is pushed, in meters a second
+spin_speed = 0.15 # how fast the camera circles, in radians a second
+push_at_start = false  # push the first domino as soon as the island starts

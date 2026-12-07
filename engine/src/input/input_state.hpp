@@ -12,6 +12,9 @@ struct ButtonActionState {
   std::vector<ButtonBinding> bindings;
   bool held = false;
   bool pressed = false;
+  // Held from before something else had the input: ignored until released, so it can't
+  // count as a fresh press.
+  bool blocked = false;
 };
 
 struct AxisActionState {
