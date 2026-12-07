@@ -74,7 +74,9 @@ std::string Updates::problem() const {
 void Updates::restartIntoUpdate() {
   std::scoped_lock lock(mutex_);
   if (state_ != State::Ready) return;
-  manager_->WaitExitThenApplyUpdates(*update_, false, true);
+  // Silent: applying takes about a second, and the updater's progress window would only flash by
+  // with a system sound. A failed apply leaves the old version, which offers the update again.
+  manager_->WaitExitThenApplyUpdates(*update_, true, true);
 }
 
 }  // namespace archipelago
