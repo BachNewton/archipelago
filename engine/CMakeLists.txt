@@ -3,6 +3,7 @@ find_program(ARCHIPELAGO_SLANGC slangc
   NO_DEFAULT_PATH REQUIRED)
 
 add_library(archipelago_engine STATIC
+  src/core/dialog.cpp
   src/core/process.cpp
   src/input/input.cpp
   src/input/input_driver.cpp

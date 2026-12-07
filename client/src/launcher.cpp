@@ -8,6 +8,7 @@
 #include <archipelago/engine/runtime.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -187,9 +188,14 @@ class Launcher final : public App {
 
   static std::string name(std::size_t index) { return std::string(build::islands()[index].info.name); }
 
-  static std::optional<std::size_t> islandIndex(const std::string& id) {
-    if (!id.starts_with("island-")) return std::nullopt;
-    return static_cast<std::size_t>(std::stoul(id.substr(5)));
+  // "island-3" -> 3; anything else, or a number out of range, -> nothing.
+  static std::optional<std::size_t> islandIndex(std::string_view id) {
+    constexpr std::string_view prefix = "island-";
+    if (!id.starts_with(prefix)) return std::nullopt;
+    std::size_t index = 0;
+    auto [end, error] = std::from_chars(id.data() + prefix.size(), id.data() + id.size(), index);
+    if (error != std::errc() || end != id.data() + id.size() || index >= build::islands().size()) return std::nullopt;
+    return index;
   }
 
   // The first line of a build's output that reports an error.

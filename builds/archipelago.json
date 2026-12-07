@@ -1,7 +1,7 @@
 {
   "name": "The Archipelago",
   "studio": "Shipwright Studios",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "archipelago.ico",
   "windowIcon": "archipelago.png",
   "updates": "https://github.com/BachNewton/archipelago",

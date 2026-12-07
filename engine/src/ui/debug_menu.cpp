@@ -6,6 +6,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <stdexcept>
@@ -38,13 +39,11 @@ std::string idOf(Rml::Element* element) {
   return {};
 }
 
-// "option-12" -> 12
-bool parseId(const std::string& id, const char* prefix, std::size_t& index) {
-  std::string_view view(id);
-  std::string_view start(prefix);
-  if (!view.starts_with(start)) return false;
-  index = static_cast<std::size_t>(std::stoul(std::string(view.substr(start.size()))));
-  return true;
+// "option-12" -> 12; anything else -> false.
+bool parseId(std::string_view id, std::string_view prefix, std::size_t& index) {
+  if (!id.starts_with(prefix)) return false;
+  auto [end, error] = std::from_chars(id.data() + prefix.size(), id.data() + id.size(), index);
+  return error == std::errc() && end == id.data() + id.size();
 }
 
 }  // namespace

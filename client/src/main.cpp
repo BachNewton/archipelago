@@ -1,6 +1,7 @@
 #include "build_contents.hpp"
 #include "launcher.hpp"
 
+#include <archipelago/core/dialog.hpp>
 #include <archipelago/core/log.hpp>
 #include <archipelago/core/process.hpp>
 #include <archipelago/engine/runtime.hpp>
@@ -234,6 +235,9 @@ int main(int argc, char** argv) {
     return runWindowed(*home, window);
   } catch (const std::exception& error) {
     log::error("{}", error.what());
+#if defined(ARCHIPELAGO_WINDOWED_PROGRAM)
+    showErrorDialog(std::string(build::name()), std::string("Something went wrong and it has to close:\n\n") + error.what());
+#endif
     return 1;
   }
 }
