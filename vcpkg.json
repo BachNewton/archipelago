@@ -1,0 +1,23 @@
+{
+  "name": "archipelago",
+  "version": "0.1.0",
+  "builtin-baseline": "085a2c3559229d0f0828d8eabc5d8acecefef2ba",
+  "dependencies": [
+    {
+      "name": "sdl3",
+      "features": [
+        "vulkan",
+        { "name": "wayland-libdecor", "platform": "linux" }
+      ]
+    },
+    "volk",
+    "vulkan-headers",
+    "vulkan-memory-allocator",
+    "joltphysics",
+    "glm",
+    "stb",
+    "rmlui",
+    { "name": "shader-slang", "host": true },
+    { "name": "vulkan-validationlayers", "host": true }
+  ]
+}

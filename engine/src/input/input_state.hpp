@@ -1,0 +1,36 @@
+#pragma once
+
+#include <archipelago/input/input.hpp>
+
+#include <string>
+#include <vector>
+
+namespace archipelago::input {
+
+struct ButtonActionState {
+  std::string name;
+  std::vector<ButtonBinding> bindings;
+  bool held = false;
+  bool pressed = false;
+};
+
+struct AxisActionState {
+  std::string name;
+  std::vector<AxisBinding> bindings;
+  float value = 0.0f;
+};
+
+struct Axis2DActionState {
+  std::string name;
+  std::vector<Axis2DBinding> bindings;
+  glm::vec2 value{0.0f};
+};
+
+struct Input::State {
+  std::vector<ButtonActionState> buttons;
+  std::vector<AxisActionState> axes;
+  std::vector<Axis2DActionState> axes2D;
+  Device lastDevice = Device::KeyboardMouse;
+};
+
+}  // namespace archipelago::input

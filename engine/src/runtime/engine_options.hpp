@@ -1,0 +1,29 @@
+#pragma once
+
+#include <archipelago/engine/debug_options.hpp>
+
+#include <string>
+
+namespace archipelago {
+
+// The engine's own settings, changed from the debug menu.
+struct EngineSettings {
+  bool showStats = true;
+  bool pausePhysics = false;
+  float physicsSpeed = 1.0f;
+  bool stepRequested = false;
+  bool limitToDisplay = true;
+};
+
+// The engine's section of the debug menu, followed by the start of the game's.
+inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, const std::string& projectName) {
+  debug.section("Engine");
+  debug.toggle("Stats overlay", settings.showStats);
+  debug.toggle("Limit frame rate to display", settings.limitToDisplay);
+  debug.toggle("Pause physics", settings.pausePhysics);
+  debug.button("Step physics once", [&settings] { settings.stepRequested = true; });
+  debug.slider("Physics speed", settings.physicsSpeed, 0.1f, 2.0f, 0.1f);
+  debug.section(projectName);
+}
+
+}  // namespace archipelago
