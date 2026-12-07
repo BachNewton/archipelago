@@ -86,8 +86,9 @@ controller, designed in from the start.
 
 One executable holds every island's code. The launcher starts each island as its own
 process of it and hides until the island quits; `--island <slug>` runs one on its own,
-and a build with one island opens it directly. Each island's assets download the first
-time it opens.
+and a build with one island opens it directly. Each island's assets are in the repo and
+ship inside the app. Islands download their assets separately only once one has assets that
+don't belong in GitHub.
 
 Layout: `engine/` (shared code), `islands/<slug>/`, `client/` (the app: launcher and
 updating), `builds/`, `tools/` (development tooling), `docs/`. Islands use only the
@@ -99,7 +100,8 @@ engine; the engine never uses an island; islands never use each other. CMake enf
   which rebuilds before starting each island, so an island always runs the latest code.
   F5 in an island restarts it the same way. Islands run from a copy, so building while
   one runs works.
-- A release: raise `version` in `builds/<build>.json`, then `toolselease.ps1 -Publish`
+- A release: raise `version` in `builds/<build>.json`, then `tools
+elease.ps1 -Publish`
   builds it, packs it with Velopack (installer, portable zip, update packages) and publishes
   it as a GitHub release, where installed copies find it. Publishing is outward-facing, so it
   needs the owner's go-ahead each time. Commit and push the release's code first, so its tag
