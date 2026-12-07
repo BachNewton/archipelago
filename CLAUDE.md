@@ -22,6 +22,8 @@ something to see and try.
   `README.md` stays short and general, for people.
 - `docs/plan.md` holds only what's still ahead: finished phases come out as they finish,
   and the file is deleted when the plan is done.
+- `docs/tabled.md` holds known issues the owner has accepted for now, each with what's
+  known and what to try next. An entry goes once it's fixed.
 
 ## Terms
 

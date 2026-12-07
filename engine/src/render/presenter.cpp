@@ -1,6 +1,9 @@
 #include "render/presenter.hpp"
 
+#include <archipelago/core/log.hpp>
+
 #include <algorithm>
+#include <chrono>
 
 namespace archipelago::render {
 namespace {
@@ -161,6 +164,9 @@ void Presenter::rebuild(VkExtent2D windowPixels) {
   info.clipped = VK_TRUE;
   info.oldSwapchain = old;
   check(vkCreateSwapchainKHR(device, &info, nullptr, &swapchain_), "Creating the swapchain");
+  log::info("Swapchain: {}x{}, {} images, {}", extent_.width, extent_.height, imageCount,
+            info.presentMode == VK_PRESENT_MODE_FIFO_KHR ? "in step with the display (FIFO)"
+            : info.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "mailbox");
   if (old) vkDestroySwapchainKHR(device, old, nullptr);
 
   std::uint32_t count = 0;
@@ -183,9 +189,20 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
   if (extent_.width == 0 || extent_.height == 0 || !swapchain_) return;
   renderer.resize(extent_);
 
+  using Clock = std::chrono::steady_clock;
+  auto mark = Clock::now();
+  auto since = [&mark] {
+    auto now = Clock::now();
+    float milliseconds = std::chrono::duration<float, std::milli>(now - mark).count();
+    mark = now;
+    return milliseconds;
+  };
+  timings_ = {};
+
   VkDevice device = gpu_.device();
   Frame& frame = frames_[frame_];
   check(vkWaitForFences(device, 1, &frame.done, VK_TRUE, UINT64_MAX), "Waiting for the GPU");
+  timings_.waitingForGpu = since();
   if (timestamps_ && timed_[frame_]) {
     std::uint64_t ticks[2];
     if (vkGetQueryPoolResults(device, timestamps_, frame_ * 2, 2, sizeof(ticks), ticks, sizeof(std::uint64_t),
@@ -201,6 +218,7 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
     stale_ = true;
     return;
   }
+  timings_.acquiring = since();
   if (acquired != VK_SUBOPTIMAL_KHR) check(acquired, "Getting a window image");
   check(vkResetFences(device, 1, &frame.done), "Resetting a fence");
 
@@ -232,6 +250,7 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
   }
   check(vkEndCommandBuffer(frame.commands), "Recording commands");
 
+  timings_.recording = since();
   VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
   wait.semaphore = frame.imageAcquired;
   wait.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
@@ -248,6 +267,7 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
   submit.signalSemaphoreInfoCount = 1;
   submit.pSignalSemaphoreInfos = &signal;
   check(vkQueueSubmit2(gpu_.queue(), 1, &submit, frame.done), "Submitting a frame");
+  timings_.submitting = since();
 
   VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   presentInfo.waitSemaphoreCount = 1;
@@ -256,6 +276,7 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
   presentInfo.pSwapchains = &swapchain_;
   presentInfo.pImageIndices = &index;
   VkResult presented = vkQueuePresentKHR(gpu_.queue(), &presentInfo);
+  timings_.presenting = since();
   if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
     stale_ = true;
   } else {

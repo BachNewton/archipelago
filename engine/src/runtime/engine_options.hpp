@@ -8,7 +8,7 @@ namespace archipelago {
 
 // The engine's own settings, changed from the debug menu.
 struct EngineSettings {
-  bool showStats = true;
+  bool showStats = true;  // the stats overlay
   bool pausePhysics = false;
   float physicsSpeed = 1.0f;
   bool stepRequested = false;

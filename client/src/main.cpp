@@ -37,6 +37,9 @@ that island directly.
   --gpu <name>          prefer the GPU whose name contains this
   --validation          check rendering with Vulkan's validation layer and fail on any error
   --no-validation       skip that check (it runs by default in debug builds)
+  --no-stats            start without the stats overlay
+  --fullscreen          start in borderless fullscreen (F11 switches)
+  --uncapped            don't wait for the display's refresh (the debug menu switches it)
   --list-islands       list the islands in this build
   --help                show this
 )";
@@ -45,6 +48,9 @@ struct Arguments {
   std::string island;
   std::string launch;
   unsigned long returnFocusTo = 0;
+  bool showStats = true;
+  bool fullscreen = false;
+  bool uncapped = false;
   bool headless = false;
   bool listProjects = false;
   HeadlessOptions headlessOptions;
@@ -111,6 +117,12 @@ std::optional<Arguments> parse(int argc, char** argv) {
     } else if (arg == "--no-validation") {
       arguments.graphics.validation = false;
       arguments.graphicsArguments.emplace_back("--no-validation");
+    } else if (arg == "--uncapped") {
+      arguments.uncapped = true;
+    } else if (arg == "--fullscreen") {
+      arguments.fullscreen = true;
+    } else if (arg == "--no-stats") {
+      arguments.showStats = false;
     } else if (arg == "--list-islands") {
       arguments.listProjects = true;
     } else {
@@ -173,6 +185,9 @@ int main(int argc, char** argv) {
     window.title = std::string(build::name());
     window.graphics = arguments->graphics;
     window.returnFocusTo = arguments->returnFocusTo;
+    window.showStats = arguments->showStats;
+    window.fullscreen = arguments->fullscreen;
+    window.limitToDisplay = !arguments->uncapped;
     if (island) {
       window.title += " — " + std::string(island->info.name);
       if (arguments->headless) return runHeadless(*island, arguments->headlessOptions);

@@ -24,7 +24,9 @@
 #include <chrono>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #if defined(ARCHIPELAGO_DEV)
 #include "runtime/dev_watcher.hpp"
@@ -80,7 +82,8 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     render::Presenter presenter(gpu, surface, pixelSize(window.get()));
     render::Renderer renderer(gpu, presenter.format(), presenter.extent().width > 0 ? presenter.extent() : VkExtent2D{1, 1});
     ui::Ui ui(gpu, presenter.format());
-    stats::SystemMonitor monitor({gpu.vendorId(), gpu.luid()});
+    // The machine's CPU and GPU use, sampled only while the overlay shows it.
+    std::optional<stats::SystemMonitor> monitor;
 
     physics::World world;
     input::Input islandInput;
@@ -89,6 +92,8 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     input::InputDriver driver(window.get());
 
     EngineSettings settings;
+    settings.showStats = options.showStats;
+    settings.limitToDisplay = options.limitToDisplay;
     DebugOptions debug;
     Tuning tuning;
     ui::StatsOverlay statsOverlay(ui.context());
@@ -112,9 +117,24 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     FixedStepClock clock(1.0f / island->physicsStepsPerSecond());
     FrameTimeSmoother smoother;
     Uint64 previous = SDL_GetTicksNS();
+    const Uint64 started = previous;
     std::uint64_t frameNumber = 0;
+    if (options.fullscreen) SDL_SetWindowFullscreen(window.get(), true);
+    // Where each frame's time went on the CPU, to say what held up a slow one.
+    using Clock = std::chrono::steady_clock;
+    struct Sections {
+      float events = 0, update = 0, physics = 0, interface = 0, draw = 0, present = 0;
+    } sections, previousSections;
+    Clock::time_point mark;
+    auto lap = [&mark](float& into) {
+      auto now = Clock::now();
+      into = std::chrono::duration<float, std::milli>(now - mark).count();
+      mark = now;
+    };
     bool running = true;
     while (running && !context.quitRequested()) {
+      mark = Clock::now();
+      previousSections = std::exchange(sections, {});
       SDL_Event event;
       while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT) running = false;
@@ -136,6 +156,24 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
       previous = now;
       float interval = displayInterval(window.get());
       float seconds = smoother.next(frameSeconds, interval);
+      lap(sections.events);
+
+      // A frame far over the display's budget: say where the previous frame's time went.
+      float budget = interval > 0.0f ? interval : 1.0f / 60.0f;
+      if (frameNumber > 0 && frameSeconds > std::max(2.5f * budget, 0.025f)) {
+        const render::Presenter::Timings& p = presenter.timings();
+        SDL_WindowFlags flags = SDL_GetWindowFlags(window.get());
+        log::warn("Slow frame at {:.1f} s ({}{}{}, GPU work {:.2f} ms): {:.1f} ms. Events {:.1f}, update {:.1f}, physics {:.1f}, "
+                  "interface {:.1f}, draw {:.1f}, present {:.1f} (waiting for the GPU {:.1f}, window image {:.1f}, recording {:.1f}, "
+                  "submitting {:.1f}, presenting {:.1f}); outside the frame {:.1f}",
+                  static_cast<double>(now - started) / 1e9, (flags & SDL_WINDOW_FULLSCREEN) ? "fullscreen" : "windowed",
+                  (flags & SDL_WINDOW_INPUT_FOCUS) ? ", focused" : "", SDL_GetWindowRelativeMouseMode(window.get()) ? ", mouse held" : "",
+                  presenter.gpuMilliseconds().value_or(0.0f), frameSeconds * 1000.0f, previousSections.events, previousSections.update, previousSections.physics,
+                  previousSections.interface, previousSections.draw, previousSections.present, p.waitingForGpu, p.acquiring,
+                  p.recording, p.submitting, p.presenting,
+                  frameSeconds * 1000.0f - (previousSections.events + previousSections.update + previousSections.physics +
+                                            previousSections.interface + previousSections.draw + previousSections.present));
+      }
 
 #if defined(ARCHIPELAGO_DEV)
       // Shaders and tuning saved while the island runs.
@@ -185,6 +223,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
       if (settings.restartRequested) context.quit(kRestartExitCode);
 
       island->update(context, seconds);
+      lap(sections.update);
       float simulated = settings.pausePhysics ? 0.0f : seconds * settings.physicsSpeed;
       for (int steps = clock.advance(simulated); steps > 0; --steps) world.step(clock.stepSeconds());
       if (settings.stepRequested) {
@@ -192,6 +231,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
         settings.stepRequested = false;
       }
       world.setBlend(clock.blend());
+      lap(sections.physics);
 
       VkExtent2D pixels = pixelSize(window.get());
       if (windowShowsNothing(window.get(), pixels)) {
@@ -201,16 +241,21 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
 
       statsOverlay.recordFrame(frameSeconds);
       statsOverlay.setVisible(settings.showStats);
-      statsOverlay.update(interval, monitor.latest(), presenter.gpuMilliseconds(), gpu.name());
+      if (settings.showStats && !monitor) monitor.emplace(stats::GpuIdentity{gpu.vendorId(), gpu.luid()});
+      if (!settings.showStats && monitor) monitor.reset();
+      statsOverlay.update(interval, monitor ? monitor->latest() : std::nullopt, presenter.gpuMilliseconds(), gpu.name());
       notices.update(seconds);
       ui.resize(pixels, SDL_GetWindowDisplayScale(window.get()));
       ui.update();
+      lap(sections.interface);
 
       presenter.setLimitToDisplay(settings.limitToDisplay);
       render::Scene scene;
       island->draw(context, scene);
+      lap(sections.draw);
       ++frameNumber;
       presenter.present(renderer, scene, pixels, [&](VkCommandBuffer commands) { ui.render(commands, renderer.size(), frameNumber); });
+      lap(sections.present);
     }
     vkDeviceWaitIdle(gpu.device());
     if (options.returnFocusTo) allowToTakeFocus(options.returnFocusTo);

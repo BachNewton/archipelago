@@ -30,6 +30,16 @@ class Presenter {
   // How long the GPU spent on the most recent frame it has finished, if this GPU can tell.
   std::optional<float> gpuMilliseconds() const { return gpuMilliseconds_; }
 
+  // Where the most recent present() spent its time on the CPU, in milliseconds.
+  struct Timings {
+    float waitingForGpu = 0.0f;  // for the frame that last used this frame's resources
+    float acquiring = 0.0f;      // a window image to draw into
+    float recording = 0.0f;
+    float submitting = 0.0f;
+    float presenting = 0.0f;
+  };
+  const Timings& timings() const { return timings_; }
+
  private:
   struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -60,6 +70,7 @@ class Presenter {
   std::uint64_t timestampMask_ = 0;
   std::array<bool, Renderer::kFramesInFlight> timed_{};
   std::optional<float> gpuMilliseconds_;
+  Timings timings_;
 };
 
 }  // namespace archipelago::render

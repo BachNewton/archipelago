@@ -16,6 +16,9 @@ struct GraphicsOptions {
 struct WindowOptions {
   std::string title;
   unsigned long returnFocusTo = 0;  // a process to hand the front to on quitting, such as the launcher
+  bool showStats = true;            // start with the stats overlay showing
+  bool fullscreen = false;          // start in borderless fullscreen
+  bool limitToDisplay = true;       // frames wait for the display's refresh
   int width = 1280;
   int height = 720;
   GraphicsOptions graphics;
