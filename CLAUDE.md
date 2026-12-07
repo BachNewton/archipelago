@@ -46,7 +46,10 @@ the start, never added afterwards.
 - **Multiplayer:** real time, usually 2 to 6 players and 15 at most. It must just
   work, with no setup by players, and cost nothing to keep running. One player hosts
   and the others join as guests, connecting peer to peer directly, with a relay as
-  fallback. The library is an open question in `docs/plan.md`.
+  fallback. The library is chosen when multiplayer is built, against these needs.
+- **Hosting:** whatever gets published (app updates, game assets) lives on GitHub,
+  unless it's something GitHub is a poor fit for. Other hosting is chosen when
+  that first happens.
 
 C++ over Rust because Jolt, RmlUi and most graphics tooling and reference code are
 C++, and GPU code in Rust is mostly unsafe anyway.

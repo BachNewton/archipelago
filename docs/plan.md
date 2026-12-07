@@ -72,48 +72,20 @@ machine's setup inventory as it's installed.
    builds get their own icons.
 3. **Setting sail.** Install and self-update with Velopack: an installer on Windows,
    an AppImage on Linux. You install it, a new version is published, the app shows
-   that an update is ready, and one click updates it.
+   that an update is ready, and one click updates it. Releases are published on
+   GitHub, from a public repository, since players can't download from a private
+   one.
 4. **Cargo.** Each game's assets download the first time it's opened, with
    progress shown, cached afterwards, and refreshed when they change.
 5. **Crew.** Multiplayer foundations: host and join on a local network, then over
    the internet by sharing a short room code, with the relay fallback. Two players
    see each other move in a shared scene. Players on different versions are told to
-   update rather than failing to connect.
+   update rather than failing to connect. The library is chosen here. One finding
+   to start from: Valve's relay network, which is what makes GameNetworkingSockets
+   just work, is only available to games on Steam. libdatachannel, with
+   Cloudflare's free services for finding players and relaying, is the first
+   candidate to weigh.
 6. **First voyage.** The first real game, chosen then. The engine grows only by what
    that game needs (audio, content).
 7. **Advanced rendering.** Ray tracing and mesh shaders, as upgrades on GPUs that
    have them.
-
-## Questions for the owner
-
-None of these blocks Phase 1.
-
-1. **Which multiplayer library?** The aim is real-time play for 2 to 15 players
-   that just works and costs nothing to run.
-
-   **Recommended: libdatachannel.** A small C++ library that connects players the
-   way browser video calls do: directly where possible, through a relay where not.
-   It carries both the fast, lossy messages real-time games need and reliable ones.
-   Three services, all on free tiers, make it work:
-   - **Finding each other:** a tiny service on Cloudflare Workers' free plan. The
-     host gets a short room code, friends type it in, and the service introduces
-     them. Game traffic never goes through it.
-   - **Direct connections:** Cloudflare's address-discovery (STUN) service, free
-     with no limit.
-   - **The relay:** Cloudflare's TURN service, free for the first 1,000 GB a month.
-     Only players whose networks block direct connections use it. At an estimated
-     36 MB per relayed player-hour, that's roughly 28,000 relayed player-hours a
-     month before any charge.
-
-   This needs a Cloudflare account. Whether Cloudflare asks for a card to enable
-   the relay is unchecked. Phase 5 proves it.
-
-   **Not recommended: Valve's GameNetworkingSockets.** What makes it just work for
-   Steam games is Valve's relay network, which is only available on Steam. Its
-   open-source version connects players directly, but can only use a relay when
-   rebuilt around Google's WebRTC code, a very large dependency that is slow to
-   build and heavy to ship.
-2. **Hosting updates and game assets, for free.** Proposal: Cloudflare R2 storage.
-   Its free tier holds 10 GB and charges nothing for downloads, and Velopack can
-   read updates from it. That puts every online piece (updates, assets, finding
-   players, the relay) in one free account. Needs deciding by Phase 3.
