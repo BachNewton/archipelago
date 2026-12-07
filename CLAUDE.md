@@ -4,12 +4,32 @@ A native app of 3D games by Shipwright Studios. "The Archipelago" is the name pe
 see; `archipelago` is the name for everything internal (targets, namespaces, folders,
 identifiers).
 
+## How we work
+
+- **Nothing stays because it exists.** Code, structure and docs change often.
+  Refactor whenever the result is better, however much it touches. "That's how it
+  is" is never a reason to keep doing something.
+- **Write the current state, never the change.** Code, comments and docs read as if
+  they had always been this way. A reader with no history must never meet a mention
+  of something that isn't there: a "now", a "no longer", an "instead of", a replaced
+  library named in passing. Any of those is an edit that leaked into the source.
+- **History lives in git.** Why something changed, the intent and the goals behind
+  it, are valuable, and they go in commit messages, in full.
+
 ## Platforms
 
-- Windows and Linux now.
-- Android later, to reach Chromebooks through the Play Store. Choose only libraries
-  that also support Android.
-- Mac would be nice but isn't required.
+The Archipelago makes desktop games.
+
+- **Windows and Linux.** Linux is first-class: the games run natively on it, not
+  through a compatibility layer such as Wine or Proton. Every phase builds and runs
+  there, and nothing Windows-only goes into the engine, games or client.
+- **Mac and Chromebook** are nice to have.
+
+## Input
+
+Every game, and the app itself, is fully playable with keyboard and mouse, and fully
+playable with a controller. Both are designed into every game and every screen from
+the start, never added afterwards.
 
 ## Stack
 
@@ -19,9 +39,14 @@ identifiers).
 - **Physics:** Jolt.
 - **Window, input, controllers, audio:** SDL3.
 - **Game and app UI:** RmlUi.
-- **Installing and self-updating:** Velopack.
-- **Multiplayer:** Valve's GameNetworkingSockets. One player hosts and the others
-  join as guests, connecting peer to peer directly, with a relay as fallback.
+- **Installing and self-updating:** Velopack. Publishing a new version never means
+  sending players anything: an installed app sees that it's out of date and the
+  player updates it from inside the app. Velopack's C++ library comes from its own
+  releases, not vcpkg.
+- **Multiplayer:** real time, usually 2 to 6 players and 15 at most. It must just
+  work, with no setup by players, and cost nothing to keep running. One player hosts
+  and the others join as guests, connecting peer to peer directly, with a relay as
+  fallback. The library is an open question in `docs/plan.md`.
 
 C++ over Rust because Jolt, RmlUi and most graphics tooling and reference code are
 C++, and GPU code in Rust is mostly unsafe anyway.
@@ -48,7 +73,7 @@ depend on each other.
 ## Seeing what renders
 
 Claude must be able to see what it renders without the owner looking: there is a
-headless way to render a frame to an image, from the start.
+headless way to render a frame to an image.
 
 ## The owner
 

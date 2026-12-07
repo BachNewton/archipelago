@@ -8,8 +8,8 @@
 
 A window titled *The Archipelago* showing a simple 3D scene: a floor, and a stack of
 boxes that topple and tumble under real physics, lit and shaded. You can orbit the
-camera with the mouse or a controller, resize the window, and press a key to drop
-more boxes.
+camera and drop more boxes, with keyboard and mouse or with a controller, switching
+between them at any moment.
 
 The same program can also run with no window at all: given a scene and a moment in
 time, it renders that frame to an image file and exits. Running it twice gives the
@@ -20,9 +20,10 @@ same picture.
 | Foundation | Proven by |
 | --- | --- |
 | **Build** | One CMake and vcpkg setup builds the app from the same source on Windows and Linux, with dependency versions pinned so every build gets the same libraries. |
-| **Window and input** (SDL3) | The window, mouse, keyboard and controller work on both systems. |
+| **Window** (SDL3) | The window opens, resizes and closes cleanly on both systems. |
+| **Input** (SDL3) | Games ask for actions ("orbit the camera", "drop a box"), never for particular keys or buttons. Every action is bound to both keyboard and mouse and a controller, and the player can switch between them mid-play. |
 | **Rendering** (Vulkan 1.3) | Boxes drawn with depth and lighting, surviving a window resize, with Vulkan's own error checker reporting nothing. |
-| **Shaders** (Slang) | Shaders are compiled to GPU code when the app is built, so the app never ships a shader compiler. This also suits Android later. |
+| **Shaders** (Slang) | Shaders are compiled to GPU code when the app is built, so the app never ships a shader compiler. |
 | **Physics** (Jolt) | The boxes are simulated on worker threads, in step with the rendering. |
 | **Layout** | `engine/` is a library; `games/sandbox/` is a throwaway test project; `client/` is the app. The build enforces the dependency rule: a game that tries to use another game, or engine code that tries to use a game, fails to build. |
 | **Builds** | A build is defined by a short file naming it and listing its projects. Phase 1 has one build, *The Archipelago*, containing only `sandbox`. |
@@ -30,14 +31,14 @@ same picture.
 
 ### Deliberately left out
 
-The home screen and UI (RmlUi), installing and updating (Velopack), multiplayer
-(GameNetworkingSockets), audio, downloading assets, and ray tracing or mesh shaders.
+The home screen and UI (RmlUi), installing and updating (Velopack), multiplayer,
+audio, downloading assets, and ray tracing or mesh shaders.
 Each gets its own phase below, so that each phase has one new thing to see.
 
 ### Done when
 
-1. On Windows you run the app and see the boxes tumble, and can orbit, resize and
-   drop more.
+1. On Windows you run the app and see the boxes tumble. You can play it fully with
+   keyboard and mouse, and fully with a controller.
 2. Claude shows you the same frame rendered windowless on Windows (on the real GPU)
    and on Linux, side by side.
 3. The same source builds on both systems with no per-system changes to the game
@@ -45,11 +46,16 @@ Each gets its own phase below, so that each phase has one new thing to see.
 
 ### How Linux gets tested
 
-This machine's Linux is WSL (Ubuntu 24.04 inside Windows). There, the app builds
-natively and the windowless mode renders through Mesa's software Vulkan driver,
-which needs no GPU and gives repeatable images. WSL can also open the window, but
-its GPU access goes through a translation layer, so it isn't a fair test of a real
-Linux desktop. See question 4 below.
+Linux is a first-class platform, but there's no Linux machine with a GPU here.
+Day to day, Linux is tested in WSL (Ubuntu 24.04 inside Windows): the app builds
+natively there, and the windowless mode renders through Mesa's software Vulkan
+driver, which needs no GPU and gives repeatable images. WSL can also open the
+window, which checks the window and input code, but its GPU access goes through
+Windows, so it isn't a fair test of a real Linux desktop.
+
+For that, at the end of a phase you can boot this same PC from a Linux USB stick,
+with nothing installed, and run the app on the real GPU. It costs nothing and
+leaves Windows untouched. It's worth doing at least at the end of Phase 1.
 
 ### What gets installed on this machine
 
@@ -60,49 +66,54 @@ machine's setup inventory as it's installed.
 ## Later phases
 
 2. **Harbor.** The home screen, built with RmlUi: it lists the build's games and
-   tools, opens one, and returns home. A second throwaway project proves the list,
-   and builds get their own icons.
+   tools, opens one, and returns home. It is fully usable with a controller alone
+   and with keyboard and mouse alone, and its on-screen hints show the buttons of
+   whichever the player is using. A second throwaway project proves the list, and
+   builds get their own icons.
 3. **Setting sail.** Install and self-update with Velopack: an installer on Windows,
-   an AppImage on Linux. You install it, a new version is published, and the app
-   updates itself.
+   an AppImage on Linux. You install it, a new version is published, the app shows
+   that an update is ready, and one click updates it.
 4. **Cargo.** Each game's assets download the first time it's opened, with
    progress shown, cached afterwards, and refreshed when they change.
-5. **Crew.** Multiplayer foundations with GameNetworkingSockets: host and join on a
-   local network, then over the internet with the relay fallback. Two players see
-   each other move in a shared scene.
+5. **Crew.** Multiplayer foundations: host and join on a local network, then over
+   the internet by sharing a short room code, with the relay fallback. Two players
+   see each other move in a shared scene. Players on different versions are told to
+   update rather than failing to connect.
 6. **First voyage.** The first real game, chosen then. The engine grows only by what
-   that game needs (audio, controllers, content).
+   that game needs (audio, content).
 7. **Advanced rendering.** Ray tracing and mesh shaders, as upgrades on GPUs that
    have them.
-8. **Android.** The app on Chromebooks through the Play Store.
 
 ## Questions for the owner
 
-These came up while checking the decisions against the libraries. None blocks
-Phase 1.
+None of these blocks Phase 1.
 
-1. **The relay fallback means running our own servers.** Valve's relay network is
-   only available to games on Steam; the open-source GameNetworkingSockets doesn't
-   include it. Direct connections still work, but players need two services we'd
-   host: a *signaling* service so players can find each other, and a *TURN relay*
-   for when a direct connection fails. Relay support may also require building the
-   library with Google's WebRTC code, a large dependency whose Android support needs
-   checking. The decision stands; this is what it costs. It matters in Phase 5.
-2. **Chromebooks may not have Vulkan 1.3, and won't have ray tracing.** Android on
-   Chromebooks reaches the GPU through a virtualization layer, and the Vulkan
-   version it exposes varies by device. Google's own guidance for Play Games on PC
-   is Vulkan 1.1, and ray tracing and mesh shaders are effectively absent on that
-   hardware. My proposal: ray tracing and mesh shaders are always optional upgrades,
-   and every game must look right without them. Vulkan 1.3 stays the floor on
-   desktop, but the Android phase may need a lower one. If a game is ever designed
-   around ray tracing, it couldn't go to Chromebooks.
-3. **Velopack isn't in vcpkg.** Its C++ library ships as a ready-built file from its
-   own releases, and its packaging tool is separate. My proposal: write a small
-   vcpkg recipe for it ourselves, so "all dependencies come from vcpkg" stays true.
-   On Android the Play Store does the updating, so Velopack is desktop-only, which is
-   fine.
-4. **Is there a real Linux machine with a GPU** to try the window on? Without one,
-   Linux is proven by the build and the windowless images, not by a person seeing
-   the window run on Linux hardware.
-5. **Where updates and game assets are hosted** needs deciding by Phase 3. Not
-   needed now.
+1. **Which multiplayer library?** The aim is real-time play for 2 to 15 players
+   that just works and costs nothing to run.
+
+   **Recommended: libdatachannel.** A small C++ library that connects players the
+   way browser video calls do: directly where possible, through a relay where not.
+   It carries both the fast, lossy messages real-time games need and reliable ones.
+   Three services, all on free tiers, make it work:
+   - **Finding each other:** a tiny service on Cloudflare Workers' free plan. The
+     host gets a short room code, friends type it in, and the service introduces
+     them. Game traffic never goes through it.
+   - **Direct connections:** Cloudflare's address-discovery (STUN) service, free
+     with no limit.
+   - **The relay:** Cloudflare's TURN service, free for the first 1,000 GB a month.
+     Only players whose networks block direct connections use it. At an estimated
+     36 MB per relayed player-hour, that's roughly 28,000 relayed player-hours a
+     month before any charge.
+
+   This needs a Cloudflare account. Whether Cloudflare asks for a card to enable
+   the relay is unchecked. Phase 5 proves it.
+
+   **Not recommended: Valve's GameNetworkingSockets.** What makes it just work for
+   Steam games is Valve's relay network, which is only available on Steam. Its
+   open-source version connects players directly, but can only use a relay when
+   rebuilt around Google's WebRTC code, a very large dependency that is slow to
+   build and heavy to ship.
+2. **Hosting updates and game assets, for free.** Proposal: Cloudflare R2 storage.
+   Its free tier holds 10 GB and charges nothing for downloads, and Velopack can
+   read updates from it. That puts every online piece (updates, assets, finding
+   players, the relay) in one free account. Needs deciding by Phase 3.

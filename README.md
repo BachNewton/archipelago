@@ -1,14 +1,14 @@
 # The Archipelago
 
-A collection of native 3D games in one app, by Shipwright Studios. It installs on
-Windows and Linux, keeps itself up to date, and opens to a home screen listing its
-games and tools. Most of the games are multiplayer, in real time or turn-based.
+A collection of native 3D desktop games in one app, by Shipwright Studios. It
+installs on Windows and Linux, keeps itself up to date, and opens to a home screen
+listing its games and tools. Most of the games are multiplayer, in real time or
+turn-based. Everything plays fully with keyboard and mouse, and fully with a
+controller.
 
 The games share a small engine of our own, written in code with no editor, holding
 only what our games need. Going native lets the games use the hardware fully:
 modern GPU features, real threads, and no garbage collector.
-
-Android, to reach Chromebooks through the Play Store, comes later.
 
 ## Layout
 
