@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace archipelago::physics {
 
@@ -14,6 +16,15 @@ struct Body {
 
 enum class Motion : std::uint8_t { Static, Dynamic };
 
+// How a moving body behaves. By default it slows a little over time, as if through air, and
+// sleeps once it's still, which costs nothing until something wakes it.
+struct Behavior {
+  float linearDamping = 0.05f;   // the share of its speed it loses a second
+  float angularDamping = 0.05f;  // the share of its spin it loses a second
+  bool canSleep = true;
+  float density = 1000.0f;  // kilograms per cubic meter
+};
+
 struct BoxDesc {
   glm::vec3 halfExtents{0.5f};
   glm::vec3 position{0.0f};
@@ -21,6 +32,25 @@ struct BoxDesc {
   Motion motion = Motion::Dynamic;
   glm::vec3 linearVelocity{0.0f};
   glm::vec3 angularVelocity{0.0f};
+  Behavior behavior{};
+};
+
+// A body made of convex parts, each the smallest convex shape around its points, in the body's
+// own space. Parts may overlap.
+struct HullsDesc {
+  std::vector<std::vector<glm::vec3>> parts;
+  glm::vec3 position{0.0f};
+  glm::quat rotation = glm::identity<glm::quat>();
+  Motion motion = Motion::Dynamic;
+  glm::vec3 linearVelocity{0.0f};
+  glm::vec3 angularVelocity{0.0f};
+  Behavior behavior{};
+};
+
+struct RayHit {
+  Body body;
+  glm::vec3 position;
+  glm::vec3 normal;  // the surface's, pointing out of the body
 };
 
 struct Pose {
@@ -38,7 +68,16 @@ class World {
   World& operator=(const World&) = delete;
 
   Body addBox(const BoxDesc& box);
+  Body addHulls(const HullsDesc& hulls);
   void remove(Body body);
+
+  // The first body a straight line from `from` to `to` meets, as of the latest step.
+  std::optional<RayHit> castRay(glm::vec3 from, glm::vec3 to) const;
+  // A sudden push, in newton-seconds, at a point in the world: off the center of mass, it also spins.
+  void addImpulse(Body body, glm::vec3 impulse, glm::vec3 at);
+  glm::vec3 centerOfMass(Body body) const;
+  glm::vec3 linearVelocity(Body body) const;
+  float mass(Body body) const;
 
   // Where a body is shown: blended between its last two steps, so motion looks even at any
   // frame rate, however it lines up with the steps.

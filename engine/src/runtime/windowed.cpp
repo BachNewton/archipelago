@@ -101,9 +101,16 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     ui::StatsOverlay statsOverlay(ui.context());
     ui::Notices notices(ui.context());
     ui::RmlInterface islandInterface(ui);
-    IslandContext context({islandInput, islandInterface, AppContext::Window{[&](bool visible) { setWindowVisible(window.get(), visible); },
-                                                                     [&] { return windowFocused(window.get()); }}},
-                        world, debug, tuning);
+    CursorShapes cursors;
+    IslandContext context({islandInput, islandInterface,
+                           AppContext::Window{[&](bool visible) { setWindowVisible(window.get(), visible); },
+                                              [&] { return windowFocused(window.get()); },
+                                              [&] {
+                                                VkExtent2D pixels = pixelSize(window.get());
+                                                return glm::vec2(static_cast<float>(pixels.width), static_cast<float>(pixels.height));
+                                              },
+                                              [&](Cursor cursor) { cursors.set(cursor); }}},
+                          world, debug, tuning);
 
     addEngineOptions(debug, settings, std::string(entry.info.name));
     std::unique_ptr<Island> island = entry.create();
@@ -183,7 +190,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
         float age = std::chrono::duration<float>(std::chrono::system_clock::now() - change.savedAt).count();
         switch (change.kind) {
           case DevEvent::Kind::ShaderCompiled: {
-            if (change.name == "lit") renderer.reloadShader(change.spirv);
+            if (change.name == "lit" || change.name == "sky") renderer.reloadShader(change.name, change.spirv);
             if (change.name == "ui") ui.reloadShader(change.spirv);
             std::string message = std::format("Shader {} reloaded {:.2f} s after the save", change.name, age);
             notices.info(message);

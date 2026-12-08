@@ -5,5 +5,5 @@
   "icon": "archipelago.ico",
   "windowIcon": "archipelago.png",
   "updates": "https://github.com/BachNewton/archipelago",
-  "islands": ["sandbox", "dominoes"]
+  "islands": ["asteroid", "sandbox", "dominoes"]
 }

@@ -7,12 +7,19 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <mutex>
 #include <thread>
@@ -99,6 +106,17 @@ int workerThreads() {
 JPH::Vec3 toJolt(glm::vec3 v) { return JPH::Vec3(v.x, v.y, v.z); }
 JPH::Quat toJolt(glm::quat q) { return JPH::Quat(q.x, q.y, q.z, q.w); }
 JPH::BodyID toJolt(Body body) { return JPH::BodyID(body.id); }
+glm::vec3 toGlm(JPH::Vec3 v) { return glm::vec3(v.GetX(), v.GetY(), v.GetZ()); }
+
+// How round a convex part's edges may be: Jolt keeps a thin rounded margin around convex shapes,
+// which makes collisions robust; small, so parts look and collide like their points.
+constexpr float kConvexRadius = 0.01f;
+
+void applyBehavior(JPH::BodyCreationSettings& settings, const Behavior& behavior) {
+  settings.mLinearDamping = behavior.linearDamping;
+  settings.mAngularDamping = behavior.angularDamping;
+  settings.mAllowSleeping = behavior.canSleep;
+}
 
 constexpr JPH::uint kMaxBodies = 16384;
 constexpr JPH::uint kMaxBodyPairs = 16384;
@@ -128,15 +146,83 @@ World::~World() = default;
 
 Body World::addBox(const BoxDesc& box) {
   bool isStatic = box.motion == Motion::Static;
-  JPH::Ref<JPH::Shape> shape = new JPH::BoxShape(toJolt(box.halfExtents));
+  JPH::Ref<JPH::BoxShape> shape = new JPH::BoxShape(toJolt(box.halfExtents));
+  shape->SetDensity(box.behavior.density);
   JPH::BodyCreationSettings settings(shape.GetPtr(), JPH::RVec3(box.position.x, box.position.y, box.position.z),
                                      toJolt(box.rotation), isStatic ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic,
                                      isStatic ? Layers::Static : Layers::Moving);
   settings.mLinearVelocity = toJolt(box.linearVelocity);
   settings.mAngularVelocity = toJolt(box.angularVelocity);
+  applyBehavior(settings, box.behavior);
   JPH::BodyID id = impl_->system.GetBodyInterface().CreateAndAddBody(
       settings, isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
   return Body{id.GetIndexAndSequenceNumber()};
+}
+
+Body World::addHulls(const HullsDesc& hulls) {
+  std::vector<JPH::Ref<JPH::ShapeSettings>> parts;
+  for (const std::vector<glm::vec3>& points : hulls.parts) {
+    JPH::Array<JPH::Vec3> joltPoints;
+    joltPoints.reserve(points.size());
+    for (glm::vec3 point : points) joltPoints.push_back(toJolt(point));
+    auto* part = new JPH::ConvexHullShapeSettings(joltPoints, kConvexRadius);
+    part->mDensity = hulls.behavior.density;
+    parts.emplace_back(part);
+  }
+  if (parts.empty()) throw std::runtime_error("A body of hulls needs at least one part");
+  JPH::Ref<JPH::ShapeSettings> shapeSettings;
+  if (parts.size() == 1) {
+    shapeSettings = parts.front();
+  } else {
+    auto* compound = new JPH::StaticCompoundShapeSettings();
+    for (const auto& part : parts) compound->AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), part);
+    shapeSettings = compound;
+  }
+  JPH::ShapeSettings::ShapeResult result = shapeSettings->Create();
+  if (result.HasError()) throw std::runtime_error("Making a body of hulls: " + std::string(result.GetError().c_str()));
+
+  bool isStatic = hulls.motion == Motion::Static;
+  JPH::BodyCreationSettings settings(result.Get(), JPH::RVec3(hulls.position.x, hulls.position.y, hulls.position.z),
+                                     toJolt(hulls.rotation), isStatic ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic,
+                                     isStatic ? Layers::Static : Layers::Moving);
+  settings.mLinearVelocity = toJolt(hulls.linearVelocity);
+  settings.mAngularVelocity = toJolt(hulls.angularVelocity);
+  applyBehavior(settings, hulls.behavior);
+  JPH::BodyID id = impl_->system.GetBodyInterface().CreateAndAddBody(
+      settings, isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+  return Body{id.GetIndexAndSequenceNumber()};
+}
+
+std::optional<RayHit> World::castRay(glm::vec3 from, glm::vec3 to) const {
+  JPH::RRayCast ray(JPH::RVec3(from.x, from.y, from.z), toJolt(to - from));
+  JPH::RayCastResult result;
+  if (!impl_->system.GetNarrowPhaseQuery().CastRay(ray, result)) return std::nullopt;
+  JPH::RVec3 point = ray.GetPointOnRay(result.mFraction);
+  RayHit hit{Body{result.mBodyID.GetIndexAndSequenceNumber()},
+             glm::vec3(static_cast<float>(point.GetX()), static_cast<float>(point.GetY()), static_cast<float>(point.GetZ())),
+             glm::vec3(0.0f)};
+  JPH::BodyLockRead lock(impl_->system.GetBodyLockInterface(), result.mBodyID);
+  if (lock.Succeeded()) hit.normal = toGlm(lock.GetBody().GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point));
+  return hit;
+}
+
+void World::addImpulse(Body body, glm::vec3 impulse, glm::vec3 at) {
+  impl_->system.GetBodyInterface().AddImpulse(toJolt(body), toJolt(impulse), JPH::RVec3(at.x, at.y, at.z));
+}
+
+glm::vec3 World::centerOfMass(Body body) const {
+  JPH::RVec3 center = impl_->system.GetBodyInterface().GetCenterOfMassPosition(toJolt(body));
+  return glm::vec3(static_cast<float>(center.GetX()), static_cast<float>(center.GetY()), static_cast<float>(center.GetZ()));
+}
+
+glm::vec3 World::linearVelocity(Body body) const {
+  return toGlm(impl_->system.GetBodyInterface().GetLinearVelocity(toJolt(body)));
+}
+
+float World::mass(Body body) const {
+  JPH::BodyLockRead lock(impl_->system.GetBodyLockInterface(), toJolt(body));
+  if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return 0.0f;
+  return 1.0f / lock.GetBody().GetMotionProperties()->GetInverseMass();
 }
 
 void World::remove(Body body) {

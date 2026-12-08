@@ -3,11 +3,16 @@
 #include <archipelago/input/input.hpp>
 #include <archipelago/ui/interface.hpp>
 
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <cstdint>
 #include <functional>
 
 namespace archipelago {
+
+// The mouse cursor's shape over the window.
+enum class Cursor : std::uint8_t { Arrow, Crosshair };
 
 // What an app gets from the engine while it runs. Islands get this and more (see IslandContext).
 class AppContext {
@@ -15,6 +20,8 @@ class AppContext {
   struct Window {
     std::function<void(bool)> setVisible;
     std::function<bool()> focused;
+    std::function<glm::vec2()> size;
+    std::function<void(Cursor)> setCursor;
   };
 
   AppContext(input::Input& input, ui::Interface& ui, Window window) : input_(input), ui_(ui), window_(std::move(window)) {}
@@ -28,6 +35,11 @@ class AppContext {
   }
   // Whether the window has the keyboard's focus.
   bool windowFocused() const { return window_.focused && window_.focused(); }
+  // The size of the window's picture, in pixels.
+  glm::vec2 windowSize() const { return window_.size ? window_.size() : glm::vec2(0.0f); }
+  void setCursor(Cursor cursor) {
+    if (window_.setCursor) window_.setCursor(cursor);
+  }
 
   // Ends the run; the process exits with `exitCode`.
   void quit(int exitCode = 0) {

@@ -100,8 +100,7 @@ engine; the engine never uses an island; islands never use each other. CMake enf
   which rebuilds before starting each island, so an island always runs the latest code.
   F5 in an island restarts it the same way. Islands run from a copy, so building while
   one runs works.
-- A release: raise `version` in `builds/<build>.json`, then `tools
-elease.ps1 -Publish`
+- A release: raise `version` in `builds/<build>.json`, then `tools\release.ps1 -Publish`
   builds it, packs it with Velopack (installer, portable zip, update packages) and publishes
   it as a GitHub release, where installed copies find it. Publishing is outward-facing, so it
   needs the owner's go-ahead each time. Commit and push the release's code first, so its tag

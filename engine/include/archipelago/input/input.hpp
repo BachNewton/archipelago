@@ -87,8 +87,9 @@ struct Stick {
   ControllerStick stick;
   float perSecond;
 };
-// Mouse movement, optionally only while a mouse button is held. While that button is held the
-// cursor is hidden and the mouse moves freely.
+// Mouse movement, optionally only while a mouse button is held. While the action takes the mouse
+// (always, without a button) the cursor is hidden and the mouse moves freely; it comes back while
+// the debug menu is open.
 struct MouseMotion {
   float perPixel;
   std::optional<MouseButton> whileHeld;
@@ -124,6 +125,9 @@ class Input {
   glm::vec2 value(Axis2DAction action) const;
 
   Device lastDevice() const;
+  // Where the mouse cursor is over the window, from (0, 0) at the top left to (1, 1) at the
+  // bottom right; nothing when it's outside the window or the window doesn't have the input.
+  std::optional<glm::vec2> pointer() const;
   // Removes every action, so they can be declared afresh.
   void clear();
 

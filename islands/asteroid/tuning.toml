@@ -1,0 +1,27 @@
+# The asteroid's tuning values. Saving this file changes them in the running app.
+
+[camera]
+move_speed = 12.0         # meters a second, flying
+mouse_turn = 0.004        # radians per pixel the mouse moves, with the right button held
+stick_turn_speed = 2.0    # radians a second, from a stick at full tilt
+key_turn_speed = 1.5      # radians a second, from the arrow keys
+
+[rock]
+size = 6.0                # meters, roughly its radius; a new asteroid takes it
+density = 2500.0          # kilograms per cubic meter, about that of real rock
+color = [0.2, 0.18, 0.16]
+
+[blast]
+# The push of one explosion on the rock, in millions of newton-seconds. A 6 m asteroid
+# weighs about 1,200 tonnes, so 0.1 moves it about 8 centimeters a second.
+impulse = 0.1
+flash_size = 1.6          # meters
+light_reach = 14.0        # meters the flash lights
+light_brightness = 6.0
+
+[laser]
+color = [1.0, 0.35, 0.25]
+
+[space]
+sun_color = [1.9, 1.8, 1.65]
+starlight = [0.018, 0.02, 0.026]   # the faint light on the side away from the sun

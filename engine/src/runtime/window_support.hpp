@@ -1,5 +1,7 @@
 #pragma once
 
+#include <archipelago/engine/app.hpp>
+
 #include "render/vulkan.hpp"
 
 #include <SDL3/SDL.h>
@@ -69,6 +71,29 @@ inline void setWindowVisible(SDL_Window* window, bool visible) {
     SDL_HideWindow(window);
   }
 }
+
+// The system's cursor shapes, made when first used.
+class CursorShapes {
+ public:
+  CursorShapes() = default;
+  ~CursorShapes() {
+    if (crosshair_) SDL_DestroyCursor(crosshair_);
+  }
+  CursorShapes(const CursorShapes&) = delete;
+  CursorShapes& operator=(const CursorShapes&) = delete;
+
+  void set(Cursor cursor) {
+    if (cursor == Cursor::Crosshair) {
+      if (!crosshair_) crosshair_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+      if (crosshair_) SDL_SetCursor(crosshair_);
+    } else {
+      SDL_SetCursor(SDL_GetDefaultCursor());
+    }
+  }
+
+ private:
+  SDL_Cursor* crosshair_ = nullptr;
+};
 
 inline bool windowFocused(SDL_Window* window) { return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0; }
 

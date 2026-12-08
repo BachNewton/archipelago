@@ -27,6 +27,7 @@ bool Input::held(ButtonAction action) const { return state_->buttons.at(action.i
 float Input::value(AxisAction action) const { return state_->axes.at(action.index).value; }
 glm::vec2 Input::value(Axis2DAction action) const { return state_->axes2D.at(action.index).value; }
 Device Input::lastDevice() const { return state_->lastDevice; }
+std::optional<glm::vec2> Input::pointer() const { return state_->pointer; }
 
 void Input::clear() {
   state_->buttons.clear();

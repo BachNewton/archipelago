@@ -36,7 +36,9 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   DebugOptions debug;
   Tuning tuning;
   ui::RmlInterface islandInterface(ui);
-  IslandContext context(AppContext(input, islandInterface, {}), world, debug, tuning);
+  AppContext::Window window;
+  window.size = [&] { return glm::vec2(static_cast<float>(options.width), static_cast<float>(options.height)); };
+  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning);
   addEngineOptions(debug, settings, std::string(entry.info.name));
   std::unique_ptr<Island> island = entry.create();
   island->start(context);

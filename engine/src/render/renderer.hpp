@@ -8,7 +8,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace archipelago::render {
@@ -47,8 +50,9 @@ class Renderer {
   void record(VkCommandBuffer commands, std::uint32_t frame, const Scene& scene, const Overlay& overlay = {});
   VkImage image() const { return resolved_.image; }
 
-  // Replaces the lit shader with a recompiled one. Waits for the GPU to be idle.
-  void reloadShader(std::span<const std::uint32_t> spirv);
+  // Replaces one of the scene's shaders ("lit" or "sky") with a recompiled one. Waits for the GPU
+  // to be idle.
+  void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
 
   // Draws `scene` and reads the picture back.
   Pixels capture(const Scene& scene, const Overlay& overlay = {});
@@ -56,9 +60,27 @@ class Renderer {
   void drawAndWait(const Scene& scene, const Overlay& overlay = {});
 
  private:
+  // A mesh's copy on the GPU, kept while the mesh exists.
+  struct GpuMesh {
+    std::weak_ptr<const Mesh> mesh;
+    GpuBuffer vertices;
+    GpuBuffer indices;
+    std::uint32_t indexCount = 0;
+  };
+  struct Retired {
+    GpuMesh mesh;
+    std::uint64_t at;  // the recording it was retired at
+  };
+
   void createTargets();
   void destroyTargets();
-  void createPipeline(std::span<const std::uint32_t> spirv);
+  void createFrameData();
+  void createLitPipeline(std::span<const std::uint32_t> spirv);
+  void createSkyPipeline(std::span<const std::uint32_t> spirv);
+  VkPipeline createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, bool scene);
+  GpuMesh upload(const Mesh& mesh);
+  const GpuMesh& gpuMesh(const std::shared_ptr<const Mesh>& mesh);
+  void retireMeshes();
 
   void recordInterfaceOnly(VkCommandBuffer commands, const Scene& scene, const Overlay& overlay);
 
@@ -73,10 +95,19 @@ class Renderer {
   GpuImage resolved_;
   GpuImage depth_;
 
-  VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-  VkPipeline pipeline_ = VK_NULL_HANDLE;
-  GpuBuffer cubeVertices_;
-  GpuBuffer cubeIndices_;
+  VkDescriptorSetLayout frameLayout_ = VK_NULL_HANDLE;
+  VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
+  std::array<VkDescriptorSet, kFramesInFlight> frameSets_{};
+  std::array<GpuBuffer, kFramesInFlight> frameData_;
+  VkPipelineLayout litLayout_ = VK_NULL_HANDLE;
+  VkPipeline litPipeline_ = VK_NULL_HANDLE;
+  VkPipelineLayout skyLayout_ = VK_NULL_HANDLE;
+  VkPipeline skyPipeline_ = VK_NULL_HANDLE;
+
+  std::shared_ptr<const Mesh> cube_;
+  std::unordered_map<const Mesh*, GpuMesh> meshes_;
+  std::vector<Retired> retired_;
+  std::uint64_t recordings_ = 0;
   std::array<GpuBuffer, kFramesInFlight> instances_;
 };
 

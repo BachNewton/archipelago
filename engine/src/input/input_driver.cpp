@@ -135,7 +135,16 @@ void InputDriver::resolve(Input& input, float seconds) {
   Input::State& state = *input.state_;
   state.lastDevice = lastDevice_;
   const bool* keys = SDL_GetKeyboardState(nullptr);
-  SDL_MouseButtonFlags mouse = SDL_GetMouseState(nullptr, nullptr);
+  float mouseX = 0.0f;
+  float mouseY = 0.0f;
+  SDL_MouseButtonFlags mouse = SDL_GetMouseState(&mouseX, &mouseY);
+  state.pointer.reset();
+  int width = 0;
+  int height = 0;
+  if (SDL_GetMouseFocus() == window_ && SDL_GetWindowSize(window_, &width, &height) && width > 0 && height > 0) {
+    glm::vec2 at(mouseX / static_cast<float>(width), mouseY / static_cast<float>(height));
+    if (at.x >= 0.0f && at.y >= 0.0f && at.x <= 1.0f && at.y <= 1.0f) state.pointer = at;
+  }
   auto key = [&](Key k) { return keys[toSdl(k)] ? 1.0f : 0.0f; };
   auto mouseButton = [&](MouseButton b) { return (mouse & SDL_BUTTON_MASK(toSdl(b))) != 0; };
   auto button = [&](ControllerButton b) { return controllerButton(b) ? 1.0f : 0.0f; };
@@ -184,7 +193,7 @@ void InputDriver::resolve(Input& input, float seconds) {
                                      [&](const Stick& b) { return stick(b.stick) * b.perSecond * seconds; },
                                      [&](const MouseMotion& b) {
                                        bool active = !b.whileHeld || mouseButton(*b.whileHeld);
-                                       if (b.whileHeld && active) wantRelativeMouse_ = true;
+                                       if (active) wantRelativeMouse_ = true;
                                        return active ? mouseMotion_ * b.perPixel : glm::vec2(0.0f);
                                      },
                                  },
@@ -197,6 +206,7 @@ void InputDriver::resolve(Input& input, float seconds) {
 void InputDriver::idle(Input& input) {
   Input::State& state = *input.state_;
   state.lastDevice = lastDevice_;
+  state.pointer.reset();
   for (ButtonActionState& action : state.buttons) {
     action.held = action.pressed = false;
     action.blocked = true;

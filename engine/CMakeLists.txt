@@ -5,6 +5,7 @@ find_program(ARCHIPELAGO_SLANGC slangc
 add_library(archipelago_engine STATIC
   src/core/dialog.cpp
   src/core/process.cpp
+  src/geometry/convex.cpp
   src/input/input.cpp
   src/input/input_driver.cpp
   src/physics/world.cpp
@@ -68,7 +69,7 @@ else()
 endif()
 target_compile_definitions(archipelago_engine PRIVATE ARCHIPELAGO_VALIDATION_LAYER_DIR="${validation_layer_dir}")
 
-archipelago_add_shaders(archipelago_engine shaders/lit.slang shaders/ui.slang)
+archipelago_add_shaders(archipelago_engine shaders/lit.slang shaders/sky.slang shaders/ui.slang)
 archipelago_embed_files(archipelago_engine archipelago::fonts fonts/JetBrainsMono-Regular.ttf fonts/JetBrainsMono-Bold.ttf)
 archipelago_warnings(archipelago_engine)
 

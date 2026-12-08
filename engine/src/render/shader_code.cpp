@@ -10,6 +10,8 @@
 namespace archipelago::shaders {
 extern const unsigned char lit[];
 extern const std::size_t lit_size;
+extern const unsigned char sky[];
+extern const std::size_t sky_size;
 extern const unsigned char ui[];
 extern const std::size_t ui_size;
 }  // namespace archipelago::shaders
@@ -35,6 +37,7 @@ std::vector<std::uint32_t> shaderCode(std::string_view name) {
   return words(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
 #else
   if (name == "lit") return words(shaders::lit, shaders::lit_size);
+  if (name == "sky") return words(shaders::sky, shaders::sky_size);
   if (name == "ui") return words(shaders::ui, shaders::ui_size);
   throw std::runtime_error("No shader named " + std::string(name));
 #endif

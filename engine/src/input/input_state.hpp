@@ -34,6 +34,7 @@ struct Input::State {
   std::vector<AxisActionState> axes;
   std::vector<Axis2DActionState> axes2D;
   Device lastDevice = Device::KeyboardMouse;
+  std::optional<glm::vec2> pointer;
 };
 
 }  // namespace archipelago::input

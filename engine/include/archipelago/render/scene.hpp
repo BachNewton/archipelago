@@ -2,7 +2,9 @@
 
 #include <glm/glm.hpp>
 
+#include <cmath>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace archipelago::render {
@@ -10,12 +12,47 @@ namespace archipelago::render {
 struct Camera {
   glm::vec3 position{0.0f, 2.0f, 10.0f};
   glm::vec3 target{0.0f};
+  glm::vec3 up{0.0f, 1.0f, 0.0f};
   float verticalFov = glm::radians(50.0f);
   float nearPlane = 0.1f;
   float farPlane = 300.0f;
+
+  // The direction from the camera through a point of the picture, from (0, 0) at its top left to
+  // (1, 1) at its bottom right, for a picture `aspect` times as wide as it is high: where the
+  // mouse cursor points, for instance.
+  glm::vec3 directionThrough(glm::vec2 point, float aspect) const {
+    glm::vec3 forward = glm::normalize(target - position);
+    glm::vec3 right = glm::normalize(glm::cross(forward, up));
+    glm::vec3 above = glm::cross(right, forward);
+    float halfHeight = std::tan(verticalFov * 0.5f);
+    return glm::normalize(forward + right * ((point.x * 2.0f - 1.0f) * halfHeight * aspect) +
+                          above * ((1.0f - point.y * 2.0f) * halfHeight));
+  }
 };
 
-enum class Surface : std::uint8_t { Plain, Checkered };
+// Plain and checkered surfaces are lit; a glowing one shows its color as it is, unlit, like a
+// flame or a laser.
+enum class Surface : std::uint8_t { Plain, Checkered, Glowing };
+
+// A shape made of triangles, in its own space. One Mesh is shared by everything drawn with it:
+// the renderer keeps its copy on the GPU for as long as the Mesh exists, so make it once, not
+// every frame.
+struct Mesh {
+  struct Vertex {
+    glm::vec3 position;
+    glm::vec3 normal;
+  };
+  std::vector<Vertex> vertices;
+  std::vector<std::uint32_t> indices;  // three per triangle, counter-clockwise seen from outside
+};
+
+// A mesh placed, rotated and sized by its transform.
+struct Model {
+  std::shared_ptr<const Mesh> mesh;
+  glm::mat4 transform{1.0f};
+  glm::vec3 color{0.8f};  // linear RGB; above 1 on a glowing surface for extra brightness
+  Surface surface = Surface::Plain;
+};
 
 // A unit cube, placed, rotated and sized by its transform.
 struct Box {
@@ -24,12 +61,35 @@ struct Box {
   Surface surface = Surface::Plain;
 };
 
+// A light shining in every direction from a point, fading to nothing at its radius, such as an
+// explosion's flash.
+struct PointLight {
+  glm::vec3 position{0.0f};
+  glm::vec3 color{1.0f};  // linear RGB, times its brightness
+  float radius = 10.0f;
+};
+
 // Everything to draw in one frame.
 struct Scene {
+  static constexpr std::size_t kMaxLights = 8;
+
   Camera camera;
   glm::vec3 sunDirection = glm::normalize(glm::vec3(0.4f, 1.0f, 0.3f));  // pointing toward the sun
+  glm::vec3 sunColor = glm::vec3(1.0f, 0.92f, 0.8f) * 1.6f;              // linear RGB, times its brightness
   glm::vec3 skyColor{0.42f, 0.55f, 0.75f};                                // linear RGB
+  // The soft light on what the sun doesn't reach: from above (the sky) on surfaces facing up,
+  // from below (the ground) on those facing down, and a blend between.
+  glm::vec3 ambientAbove{0.19f, 0.25f, 0.34f};
+  glm::vec3 ambientBelow{0.081f, 0.068f, 0.054f};
+  // Distant things fade into the sky color, from hazeStart over hazeRange meters; a range of 0
+  // means no haze, as in space.
+  float hazeStart = 40.0f;
+  float hazeRange = 120.0f;
+  // A field of stars behind everything.
+  bool stars = false;
   std::vector<Box> boxes;
+  std::vector<Model> models;
+  std::vector<PointLight> lights;  // the first kMaxLights shine
 };
 
 }  // namespace archipelago::render
