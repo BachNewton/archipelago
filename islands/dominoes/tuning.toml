@@ -1,6 +1,14 @@
 # The dominoes' tuning values. Saving this file changes them in the running island.
 
 [dominoes]
-push = 1.2        # how hard the first domino is pushed, in meters a second
-spin_speed = 0.15 # how fast the camera circles, in radians a second
+push = 1.2             # how hard the first domino is pushed, in meters a second
 push_at_start = false  # push the first domino as soon as the island starts
+
+[camera]
+follow_seconds = 0.8      # about how far the camera trails the falling front, in seconds
+lead = 1.5                # meters along the chain ahead of the front that the camera aims at
+spin_speed = 0.05         # how fast the camera drifts around the front by itself, in radians a second
+mouse_turn = 0.005        # radians per pixel the mouse moves
+key_turn_speed = 1.8      # radians a second, from the keys
+stick_turn_speed = 2.4    # radians a second, from a stick at full tilt
+zoom_speed = 1.0          # how fast zooming changes the distance
