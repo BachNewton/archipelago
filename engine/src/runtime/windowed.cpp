@@ -12,6 +12,7 @@
 #include "runtime/window_icon.hpp"
 #include "runtime/window_support.hpp"
 #include "stats/system_monitor.hpp"
+#include "ui/caption.hpp"
 #include "ui/debug_menu.hpp"
 #include "ui/rml_interface.hpp"
 #include "ui/notices.hpp"
@@ -50,6 +51,31 @@ struct EngineActions {
   }
   input::ButtonAction toggleMenu, up, down, left, right, select, close;
 };
+
+// The shadow area as a glowing outline in the world: the box in which shapes get shadows.
+void addOutline(render::Scene& scene, const render::Renderer::ShadowArea& area) {
+  float h = area.halfSize;
+  float thickness = h * 0.004f;
+  glm::vec3 axes[3] = {area.right, area.up, area.toSun};
+  // Each of the box's twelve edges runs along one axis, at one of four corners across the other two.
+  for (int along = 0; along < 3; ++along) {
+    glm::vec3 a = axes[(along + 1) % 3];
+    glm::vec3 b = axes[(along + 2) % 3];
+    for (glm::vec2 corner : {glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(1, 1), glm::vec2(-1, 1)}) {
+      glm::mat4 transform(1.0f);
+      transform[0] = glm::vec4(a * thickness, 0.0f);
+      transform[1] = glm::vec4(b * thickness, 0.0f);
+      transform[2] = glm::vec4(axes[along] * (2.0f * h + thickness), 0.0f);
+      transform[3] = glm::vec4(area.center + (a * corner.x + b * corner.y) * h, 1.0f);
+      scene.boxes.push_back({transform, glm::vec3(1.0f, 0.8f, 0.25f), render::Surface::Glowing});
+    }
+  }
+}
+
+std::string shadowAreaText(const render::Renderer::ShadowArea& area) {
+  return std::format("Shadow map: {0} x {0} texels over {1:.0f} x {1:.0f} m, {2:.1f} cm a texel, following the camera",
+                     render::Renderer::kShadowMapSize, area.halfSize * 2.0f, area.texel * 100.0f);
+}
 
 }  // namespace
 
@@ -100,6 +126,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     Tuning tuning;
     ui::StatsOverlay statsOverlay(ui.context());
     ui::Notices notices(ui.context());
+    ui::Caption shadowCaption(ui.context());
     ui::RmlInterface islandInterface(ui);
     CursorShapes cursors;
     IslandContext context({islandInput, islandInterface,
@@ -261,6 +288,14 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
       presenter.setLimitToDisplay(settings.limitToDisplay);
       render::Scene scene;
       island->draw(context, scene);
+      if (settings.showShadowArea && scene.shadows) {
+        float aspect = static_cast<float>(pixels.width) / static_cast<float>(std::max(1u, pixels.height));
+        render::Renderer::ShadowArea area = render::Renderer::shadowArea(scene, aspect);
+        addOutline(scene, area);
+        shadowCaption.set(shadowAreaText(area));
+      } else {
+        shadowCaption.set("");
+      }
       lap(sections.draw);
       ++frameNumber;
       presenter.present(renderer, scene, pixels, [&](VkCommandBuffer commands) { ui.render(commands, renderer.size(), frameNumber); });

@@ -18,7 +18,6 @@
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
-#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <mutex>
@@ -125,6 +124,11 @@ constexpr std::size_t kTempMemoryBytes = 32 * 1024 * 1024;
 
 }  // namespace
 
+struct HullsShape::Impl {
+  JoltRuntime runtime;  // first, so Jolt stays set up until the shape is gone
+  JPH::Ref<JPH::Shape> shape;
+};
+
 struct World::Impl {
   JoltRuntime runtime;  // first, so Jolt is set up before the members below and torn down after
   JPH::TempAllocatorImpl tempAllocator{kTempMemoryBytes};
@@ -159,30 +163,42 @@ Body World::addBox(const BoxDesc& box) {
   return Body{id.GetIndexAndSequenceNumber()};
 }
 
-Body World::addHulls(const HullsDesc& hulls) {
-  std::vector<JPH::Ref<JPH::ShapeSettings>> parts;
-  for (const std::vector<glm::vec3>& points : hulls.parts) {
+std::optional<Body> World::addHulls(const HullsDesc& hulls) {
+  std::optional<HullsShape> shape = buildHulls(hulls.parts, hulls.behavior.density);
+  if (!shape) return std::nullopt;
+  return addHulls(*shape, hulls);
+}
+
+std::optional<HullsShape> World::buildHulls(const std::vector<std::vector<glm::vec3>>& parts, float density) {
+  JoltRuntime runtime;  // Jolt's types must be registered while shapes are built, on any thread
+  std::vector<JPH::Ref<JPH::Shape>> made;
+  for (const std::vector<glm::vec3>& points : parts) {
     JPH::Array<JPH::Vec3> joltPoints;
     joltPoints.reserve(points.size());
     for (glm::vec3 point : points) joltPoints.push_back(toJolt(point));
-    auto* part = new JPH::ConvexHullShapeSettings(joltPoints, kConvexRadius);
-    part->mDensity = hulls.behavior.density;
-    parts.emplace_back(part);
+    JPH::ConvexHullShapeSettings part(joltPoints, kConvexRadius);
+    part.mDensity = density;
+    JPH::ShapeSettings::ShapeResult result = part.Create();
+    if (result.IsValid()) made.push_back(result.Get());
   }
-  if (parts.empty()) throw std::runtime_error("A body of hulls needs at least one part");
-  JPH::Ref<JPH::ShapeSettings> shapeSettings;
-  if (parts.size() == 1) {
-    shapeSettings = parts.front();
+  if (made.empty()) return std::nullopt;
+  auto impl = std::make_shared<HullsShape::Impl>();
+  if (made.size() == 1) {
+    impl->shape = made.front();
   } else {
-    auto* compound = new JPH::StaticCompoundShapeSettings();
-    for (const auto& part : parts) compound->AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), part);
-    shapeSettings = compound;
+    JPH::StaticCompoundShapeSettings compound;
+    for (const auto& part : made) compound.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), part);
+    JPH::ShapeSettings::ShapeResult result = compound.Create();
+    if (!result.IsValid()) return std::nullopt;
+    impl->shape = result.Get();
   }
-  JPH::ShapeSettings::ShapeResult result = shapeSettings->Create();
-  if (result.HasError()) throw std::runtime_error("Making a body of hulls: " + std::string(result.GetError().c_str()));
+  return HullsShape(std::move(impl));
+}
 
+Body World::addHulls(const HullsShape& built, const HullsDesc& hulls) {
+  const JPH::Ref<JPH::Shape>& shape = built.impl().shape;
   bool isStatic = hulls.motion == Motion::Static;
-  JPH::BodyCreationSettings settings(result.Get(), JPH::RVec3(hulls.position.x, hulls.position.y, hulls.position.z),
+  JPH::BodyCreationSettings settings(shape, JPH::RVec3(hulls.position.x, hulls.position.y, hulls.position.z),
                                      toJolt(hulls.rotation), isStatic ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic,
                                      isStatic ? Layers::Static : Layers::Moving);
   settings.mLinearVelocity = toJolt(hulls.linearVelocity);
@@ -217,6 +233,14 @@ glm::vec3 World::centerOfMass(Body body) const {
 
 glm::vec3 World::linearVelocity(Body body) const {
   return toGlm(impl_->system.GetBodyInterface().GetLinearVelocity(toJolt(body)));
+}
+
+glm::vec3 World::angularVelocity(Body body) const {
+  return toGlm(impl_->system.GetBodyInterface().GetAngularVelocity(toJolt(body)));
+}
+
+void World::setVelocity(Body body, glm::vec3 linear, glm::vec3 angular) {
+  impl_->system.GetBodyInterface().SetLinearAndAngularVelocity(toJolt(body), toJolt(linear), toJolt(angular));
 }
 
 float World::mass(Body body) const {

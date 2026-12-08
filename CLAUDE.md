@@ -9,7 +9,10 @@ or money. Choose what makes them good, not what would scale.
 
 Works at the level of architecture and product and doesn't read implementation code:
 explain choices and tradeoffs in those terms. Likes small phases, each ending in
-something to see and try.
+something to see and try. Judges a change by comparing finished versions side by side,
+not by tuning: a choice of look or feel comes as a few complete alternatives, shown from
+the same view in the same light, and the owner picks one. Live sliders and many options
+overwhelm, and small steps hide how far a change has gone.
 
 ## How we work
 
@@ -57,6 +60,10 @@ nice to have; mobile isn't a target.
 - The machine is shared: other work can take CPU and GPU at any moment. Measure the
   app's own work where possible, repeat measurements, and check the machine's load
   before trusting a surprising number.
+- The setup changes: before measuring or judging frame rates, check what it is right now
+  (which screen and its refresh rate, whether the eGPU is connected, whether it's on
+  battery) rather than assuming the desk. Battery is a sometimes setup, not the floor:
+  the iGPU runs much slower on it.
 
 ## Input
 

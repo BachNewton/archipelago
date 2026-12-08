@@ -1,6 +1,6 @@
 // Draws lit shapes: a sun, a sky-and-ground ambient light, point lights, a checker pattern on
-// checkered surfaces, and distance haze that fades into the sky. Glowing surfaces show their color
-// unlit.
+// checkered surfaces, bumps and mottling on rock, and distance haze that fades into the sky.
+// Glowing surfaces show their color unlit.
 
 // What every shader drawing the scene knows about the frame; the renderer's FrameData matches it.
 struct Light {
@@ -19,16 +19,26 @@ struct Frame {
     float4 skyColor;        // rgb, linear; w: the haze's range, 0 for none
     float4 lightCount;      // x
     Light lights[8];
+    // From world space to the shadow map's, as four columns.
+    float4 shadowMatrix[4];
+    // x: 1 when there are shadows; y: a shadow map texel's width, as a share of the map; z: how far
+    // to step off a surface before looking it up, in meters, so it doesn't shadow itself
+    float4 shadowSettings;
 };
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<Frame> frame;
+[[vk::binding(1, 0)]]
+Sampler2DShadow shadowMap;
+// Rock's noise, worked out once, repeating every 16 noise cells: its slope in xyz, its height in w.
+[[vk::binding(2, 0)]]
+Sampler3D rockNoise;
 
 struct VertexInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
     // The shape's transform as four columns, and its color. Alpha says the surface: 0 checkered,
-    // 1 plain, 2 glowing.
+    // 1 plain, 2 glowing, 3 rock.
     [[vk::location(2)]] float4 transform0 : TRANSFORM0;
     [[vk::location(3)]] float4 transform1 : TRANSFORM1;
     [[vk::location(4)]] float4 transform2 : TRANSFORM2;
@@ -41,6 +51,12 @@ struct VertexOutput {
     float3 worldPosition : WORLD_POSITION;
     float3 normal : NORMAL;
     float4 color : COLOR;
+    // Where on the shape, in its own space, and the shape's turn: rock's texture is worked out there,
+    // so it moves with the shape and carries on across a cut.
+    float3 shapePosition : SHAPE_POSITION;
+    nointerpolation float3 turnX : TURN_X;
+    nointerpolation float3 turnY : TURN_Y;
+    nointerpolation float3 turnZ : TURN_Z;
 };
 
 [shader("vertex")]
@@ -60,7 +76,78 @@ VertexOutput vertexMain(VertexInput input) {
     output.worldPosition = world.xyz;
     output.normal = normal;
     output.color = input.color;
+    output.shapePosition = input.position;
+    output.turnX = normalize(a);
+    output.turnY = normalize(b);
+    output.turnZ = normalize(c);
     return output;
+}
+
+// The shadow pass: depth as the sun sees it. Glowing surfaces are dropped, so they cast no shadow.
+[shader("vertex")]
+float4 shadowVertex(VertexInput input) : SV_Position {
+    if (input.color.a > 1.5 && input.color.a < 2.5) return float4(0.0, 0.0, -2.0, 1.0);
+    float4 world = input.transform0 * input.position.x + input.transform1 * input.position.y
+                 + input.transform2 * input.position.z + input.transform3;
+    return frame.shadowMatrix[0] * world.x + frame.shadowMatrix[1] * world.y
+         + frame.shadowMatrix[2] * world.z + frame.shadowMatrix[3] * world.w;
+}
+
+// How much of the sun reaches a point: 1 in full sun, 0 in shadow, softened over a few texels.
+float sunlight(float3 position, float3 normal) {
+    if (frame.shadowSettings.x < 0.5) return 1.0;
+    position += normal * frame.shadowSettings.z;
+    float4 shadow = frame.shadowMatrix[0] * position.x + frame.shadowMatrix[1] * position.y
+                  + frame.shadowMatrix[2] * position.z + frame.shadowMatrix[3];
+    float3 coordinates = shadow.xyz / shadow.w;
+    float2 uv = coordinates.xy * 0.5 + 0.5;
+    if (any(uv < 0.0) || any(uv > 1.0) || coordinates.z > 1.0) return 1.0;
+    float texel = frame.shadowSettings.y;
+    float lit = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            lit += shadowMap.SampleCmpLevelZero(uv + float2(x, y) * texel, coordinates.z);
+        }
+    }
+    return lit / 9.0;
+}
+
+// Rock's noise at a point measured in noise cells: its slope per cell (xyz) and height (w).
+// `scale` is cells per meter and `across` and `down` how far one pixel reaches in meters, so the
+// texture reads the detail level that matches the pixel: finer noise than that, read texel by
+// texel, would make neighboring pixels fetch far-apart memory, which is slow.
+float4 noiseAt(float3 cells, float scale, float3 across, float3 down) {
+    // Stored as fractions of the largest slope and height (kRockNoiseRange in rock_noise.hpp).
+    return rockNoise.SampleGrad(cells / 16.0, across * (scale / 16.0), down * (scale / 16.0)) * float4(3.6, 3.6, 3.6, 1.3);
+}
+
+// Rock: rough stone from noise in the shape's own space. Eight layers of bumps, from swells about
+// two meters across down to grit of a couple of centimeters, each 0.6 times as tall as the one
+// before, so the fine detail stays strong and the surface reads crisp. Layers finer than a pixel
+// fade out, so they never shimmer. The bumps tilt the normal; hollows and patches mottle the color.
+void rock(VertexOutput input, inout float3 normal, inout float3 base) {
+    float3 p = input.shapePosition;
+    float3 across = ddx(p);
+    float3 down = ddy(p);
+    float footprint = max(length(abs(across) + abs(down)), 1e-4);  // how much of the rock one pixel covers, in meters
+    float height = 0.0;
+    float3 slope = 0.0;
+    float cellsPerMeter = 0.45;
+    float depth = 0.35;  // in meters
+    for (int layer = 0; layer < 8; ++layer) {
+        float fade = saturate(1.5 - footprint * cellsPerMeter * 3.0);
+        if (fade <= 0.0) break;
+        float4 noise = noiseAt(p * cellsPerMeter + float(layer) * 5.37, cellsPerMeter, across, down);
+        height += noise.w * depth * fade;
+        slope += noise.xyz * cellsPerMeter * depth * fade;
+        cellsPerMeter *= 2.1;
+        depth *= 0.6;
+    }
+    // The slope in the world, turned with the shape; only its part along the surface tilts the normal.
+    float3 worldSlope = input.turnX * slope.x + input.turnY * slope.y + input.turnZ * slope.z;
+    normal = normalize(normal - (worldSlope - dot(worldSlope, normal) * normal) * 0.9);
+    float patches = noiseAt(p * 0.18 + 41.7, 0.18, across, down).w * 0.5 + noiseAt(p * 0.7 + 7.3, 0.7, across, down).w * 0.25;
+    base *= (1.0 + patches * 0.45) * saturate(0.75 + height * 0.6);
 }
 
 [shader("fragment")]
@@ -70,10 +157,12 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     float hazeRange = frame.skyColor.w;
     float haze = hazeRange > 0.0 ? saturate((distance - frame.cameraPosition.w) / hazeRange) : 0.0;
 
-    if (input.color.a > 1.5) return float4(lerp(input.color.rgb, sky, haze), 1.0);
+    if (input.color.a > 1.5 && input.color.a < 2.5) return float4(lerp(input.color.rgb, sky, haze), 1.0);
 
-    float3 normal = normalize(input.normal);
+    float3 surface = normalize(input.normal);
+    float3 normal = surface;
     float3 base = input.color.rgb;
+    if (input.color.a > 2.5) rock(input, normal, base);
     if (input.color.a < 0.5) {
         float2 cell = floor(input.worldPosition.xz);
         float checker = abs(cell.x + cell.y) % 2.0;
@@ -81,7 +170,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     }
 
     float3 light = lerp(frame.ambientBelow.rgb, frame.ambientAbove.rgb, 0.5 + 0.5 * normal.y);
-    light += frame.sunColor.rgb * saturate(dot(normal, normalize(frame.sunDirection.xyz)));
+    // A bump can't catch the sun on a face turned away from it.
+    float3 toSun = normalize(frame.sunDirection.xyz);
+    float facing = saturate(dot(normal, toSun)) * saturate(dot(surface, toSun) * 8.0);
+    if (facing > 0.0) light += frame.sunColor.rgb * facing * sunlight(input.worldPosition, surface);
     uint lightCount = uint(frame.lightCount.x);
     for (uint i = 0; i < lightCount; ++i) {
         float3 toLight = frame.lights[i].positionRadius.xyz - input.worldPosition;

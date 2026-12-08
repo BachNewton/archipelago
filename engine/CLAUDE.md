@@ -16,3 +16,4 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
 - In the dev build, shaders are read from the build's files rather than embedded, so a
   running island recompiles them when saved; tuning files reload the same way.
 - Rendering runs clean under `--validation`; keep it reporting no errors.
+- `tests/convex_cutting.cpp` checks cutting convex solids: run it after touching `geometry/`.

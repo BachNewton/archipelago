@@ -36,7 +36,8 @@ struct BoxDesc {
 };
 
 // A body made of convex parts, each the smallest convex shape around its points, in the body's
-// own space. Parts may overlap.
+// own space. Parts may overlap. Parts too thin for the simulation are left out; a body with no
+// part left can't be made.
 struct HullsDesc {
   std::vector<std::vector<glm::vec3>> parts;
   glm::vec3 position{0.0f};
@@ -45,6 +46,18 @@ struct HullsDesc {
   glm::vec3 linearVelocity{0.0f};
   glm::vec3 angularVelocity{0.0f};
   Behavior behavior{};
+};
+
+// A body's shape of convex parts, built ahead of the body: building one takes a while for many
+// parts, so it can be done on another thread, and adding a body with it is quick.
+class HullsShape {
+ public:
+  struct Impl;
+  explicit HullsShape(std::shared_ptr<const Impl> impl) : impl_(std::move(impl)) {}
+  const Impl& impl() const { return *impl_; }
+
+ private:
+  std::shared_ptr<const Impl> impl_;
 };
 
 struct RayHit {
@@ -68,7 +81,13 @@ class World {
   World& operator=(const World&) = delete;
 
   Body addBox(const BoxDesc& box);
-  Body addHulls(const HullsDesc& hulls);
+  // Nothing if no part of the body could be made.
+  std::optional<Body> addHulls(const HullsDesc& hulls);
+  // Builds a shape of convex parts, as addHulls would, on any thread; nothing if no part could be
+  // made. `density` is in kilograms per cubic meter.
+  static std::optional<HullsShape> buildHulls(const std::vector<std::vector<glm::vec3>>& parts, float density);
+  // A body with a shape built ahead; the description's parts and density are left unused.
+  Body addHulls(const HullsShape& shape, const HullsDesc& placement);
   void remove(Body body);
 
   // The first body a straight line from `from` to `to` meets, as of the latest step.
@@ -77,6 +96,8 @@ class World {
   void addImpulse(Body body, glm::vec3 impulse, glm::vec3 at);
   glm::vec3 centerOfMass(Body body) const;
   glm::vec3 linearVelocity(Body body) const;
+  glm::vec3 angularVelocity(Body body) const;  // radians a second, about the center of mass
+  void setVelocity(Body body, glm::vec3 linear, glm::vec3 angular);
   float mass(Body body) const;
 
   // Where a body is shown: blended between its last two steps, so motion looks even at any

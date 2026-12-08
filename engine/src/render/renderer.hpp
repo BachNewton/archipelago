@@ -50,6 +50,21 @@ class Renderer {
   void record(VkCommandBuffer commands, std::uint32_t frame, const Scene& scene, const Overlay& overlay = {});
   VkImage image() const { return resolved_.image; }
 
+  // The shadow map's size, in texels on each side.
+  static constexpr std::uint32_t kShadowMapSize = 4096;
+
+  // Where the sun's shadows are worked out: a square across the sunlight that moves with the
+  // camera, holding everything within the scene's shadow distance of it whichever way it turns.
+  // Shapes within half its width of its middle, along the sunlight, have shadows cast on them;
+  // anything up to a kilometer further toward the sun casts them too.
+  struct ShadowArea {
+    glm::vec3 center;
+    glm::vec3 right, up, toSun;  // its directions: across, up and toward the sun
+    float halfSize;              // half its width, in meters
+    float texel;                 // one texel's width, in meters
+  };
+  static ShadowArea shadowArea(const Scene& scene, float aspect);
+
   // Replaces one of the scene's shaders ("lit" or "sky") with a recompiled one. Waits for the GPU
   // to be idle.
   void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
@@ -75,9 +90,12 @@ class Renderer {
   void createTargets();
   void destroyTargets();
   void createFrameData();
+  void createShadowMap();
+  void createRockNoise();
   void createLitPipeline(std::span<const std::uint32_t> spirv);
   void createSkyPipeline(std::span<const std::uint32_t> spirv);
-  VkPipeline createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, bool scene);
+  enum class PipelineKind { Lit, Sky, Shadow };
+  VkPipeline createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, PipelineKind kind);
   GpuMesh upload(const Mesh& mesh);
   const GpuMesh& gpuMesh(const std::shared_ptr<const Mesh>& mesh);
   void retireMeshes();
@@ -103,6 +121,11 @@ class Renderer {
   VkPipeline litPipeline_ = VK_NULL_HANDLE;
   VkPipelineLayout skyLayout_ = VK_NULL_HANDLE;
   VkPipeline skyPipeline_ = VK_NULL_HANDLE;
+  VkPipeline shadowPipeline_ = VK_NULL_HANDLE;  // uses the lit layout
+  GpuImage shadowMap_;
+  VkSampler shadowSampler_ = VK_NULL_HANDLE;
+  GpuImage rockNoise_;  // 3D, see rock_noise.hpp
+  VkSampler rockSampler_ = VK_NULL_HANDLE;
 
   std::shared_ptr<const Mesh> cube_;
   std::unordered_map<const Mesh*, GpuMesh> meshes_;

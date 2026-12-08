@@ -13,6 +13,7 @@ add_library(archipelago_engine STATIC
   src/render/png.cpp
   src/render/presenter.cpp
   src/render/renderer.cpp
+  src/render/rock_noise.cpp
   src/render/vma.cpp
   src/render/resources.cpp
   src/render/shader_code.cpp
@@ -25,6 +26,7 @@ add_library(archipelago_engine STATIC
   src/ui/debug_menu.cpp
   src/ui/rml_interface.cpp
   src/ui/graph_element.cpp
+  src/ui/caption.cpp
   src/ui/notices.cpp
   src/ui/stats_overlay.cpp
   src/ui/ui.cpp
@@ -78,3 +80,8 @@ target_include_directories(archipelago_engine_tests PRIVATE src)
 target_link_libraries(archipelago_engine_tests PRIVATE archipelago::engine)
 archipelago_warnings(archipelago_engine_tests)
 add_test(NAME motion_smoothness COMMAND archipelago_engine_tests)
+
+add_executable(archipelago_convex_tests tests/convex_cutting.cpp)
+target_link_libraries(archipelago_convex_tests PRIVATE archipelago::engine)
+archipelago_warnings(archipelago_convex_tests)
+add_test(NAME convex_cutting COMMAND archipelago_convex_tests)

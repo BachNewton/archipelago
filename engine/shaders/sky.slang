@@ -18,13 +18,18 @@ struct Frame {
     float4 skyColor;        // rgb, linear; w: the haze's range, 0 for none
     float4 lightCount;      // x
     Light lights[8];
+    // From world space to the shadow map's, as four columns.
+    float4 shadowMatrix[4];
+    // x: 1 when there are shadows; y: a shadow map texel's width, as a share of the map; z: how far
+    // to step off a surface before looking it up, in meters, so it doesn't shadow itself
+    float4 shadowSettings;
 };
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<Frame> frame;
 
 struct StarsSettings {
-    float4 settings;  // x: 1 to draw stars; y: the height of a pixel, in radians of view
+    float4 settings;  // x: 1 to draw stars; y: the height of a pixel, in radians of view; z: the sun's size, in radians
 };
 [[vk::push_constant]]
 ConstantBuffer<StarsSettings> stars;
@@ -74,14 +79,25 @@ float3 starLayer(float3 direction, float cells, float chance, float pixel) {
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     float3 color = frame.skyColor.rgb;
+    float4 far = frame.inverseViewProjection[0] * input.screen.x + frame.inverseViewProjection[1] * input.screen.y
+               + frame.inverseViewProjection[2] * 1.0 + frame.inverseViewProjection[3];
+    float3 direction = normalize(far.xyz / far.w - frame.cameraPosition.xyz);
     if (stars.settings.x > 0.5) {
-        float4 far = frame.inverseViewProjection[0] * input.screen.x + frame.inverseViewProjection[1] * input.screen.y
-                   + frame.inverseViewProjection[2] * 1.0 + frame.inverseViewProjection[3];
-        float3 direction = normalize(far.xyz / far.w - frame.cameraPosition.xyz);
         float pixel = stars.settings.y;
         // A few bright stars, and more faint ones.
         color += starLayer(direction, 60.0, 0.05, pixel);
         color += starLayer(direction, 160.0, 0.025, pixel) * 0.35;
+    }
+    float sunSize = stars.settings.z;
+    if (sunSize > 0.0) {
+        // A bright disc with a soft edge, inside a glow that fades over several times its size.
+        float3 sun = normalize(frame.sunDirection.xyz);
+        float angle = acos(saturate(dot(direction, sun)));
+        float pixel = stars.settings.y;
+        float disc = saturate((sunSize - angle) / (pixel * 1.5) + 0.5);
+        float3 tint = frame.sunColor.rgb / max(max(frame.sunColor.r, frame.sunColor.g), max(frame.sunColor.b, 1e-4));
+        float glow = exp(-angle / (sunSize * 1.6)) * 0.55 + exp(-angle / (sunSize * 8.0)) * 0.12;
+        color = lerp(color + tint * glow, float3(1.0, 0.98, 0.92) * 1.4, disc);
     }
     return float4(color, 1.0);
 }

@@ -1,6 +1,8 @@
 // A tech demo of destructible environments: an asteroid in empty space, to orbit and shoot with
 // explosive lasers.
 
+#include "fracture.hpp"
+
 #include <archipelago/engine/island.hpp>
 #include <archipelago/geometry/convex.hpp>
 
@@ -8,8 +10,15 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <format>
+#include <future>
+#include <limits>
 #include <memory>
+#include <string>
+#include <unordered_map>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -30,9 +39,11 @@ body { width: 100%; height: 100%; color: #e8edf2; }
 #right { left: 5dp; top: -1dp; width: 9dp; height: 2dp; }
 #up { left: -1dp; top: -14dp; width: 2dp; height: 9dp; }
 #down { left: -1dp; top: 5dp; width: 2dp; height: 9dp; }
+#count { position: absolute; left: 18dp; top: 14dp; font-size: 14dp; color: #c8d2dc; }
 #hint { position: absolute; left: 0; right: 0; bottom: 18dp; text-align: center; font-size: 13dp; color: #8893a0; }
 </style></head><body>
 <div id="crosshair"><div class="bar" id="left"></div><div class="bar" id="right"></div><div class="bar" id="up"></div><div class="bar" id="down"></div></div>
+<div id="count"></div>
 <div id="hint"></div>
 </body></rml>)";
 
@@ -66,13 +77,6 @@ class Random {
   std::mt19937 engine_;
 };
 
-// The rock as the physics and the drawing both see it: convex parts, overlapping into one lumpy
-// shape, so its surface has hollows and ridges.
-struct RockShape {
-  std::vector<std::vector<glm::vec3>> parts;  // each part's corners
-  std::shared_ptr<const render::Mesh> mesh;
-};
-
 // A lump: the convex hull of points scattered over a rough ellipsoid.
 std::optional<geometry::Convex> lump(Random& random, glm::vec3 center, glm::vec3 radii, glm::quat turn, int points,
                                      float roughness) {
@@ -84,30 +88,122 @@ std::optional<geometry::Convex> lump(Random& random, glm::vec3 center, glm::vec3
   return geometry::convexHull(scattered);
 }
 
-RockShape makeRock(Random& random, float size) {
+// A new asteroid: a rough solid with craters blasted into it, the same way the laser breaks it.
+Parts makeRock(Random& random, float size) {
   glm::vec3 radii = size * glm::vec3(random.between(1.0f, 1.3f), random.between(0.75f, 1.0f), random.between(0.6f, 0.85f));
-  glm::quat turn = random.rotation();
-
-  std::vector<geometry::Convex> lumps;
-  if (auto body = lump(random, glm::vec3(0.0f), radii * 0.92f, turn, 90, 0.2f)) lumps.push_back(std::move(*body));
-  // Many smaller, angular lumps just under and over the surface, for ridges and hollows.
-  int count = random.between(14, 22);
-  for (int i = 0; i < count; ++i) {
-    glm::vec3 center = turn * (random.direction() * radii * random.between(0.6f, 0.85f));
-    glm::vec3 lumpRadii = size * random.between(0.22f, 0.42f) *
-                          glm::vec3(random.between(0.7f, 1.3f), random.between(0.7f, 1.3f), random.between(0.5f, 1.0f));
-    if (auto extra = lump(random, center, lumpRadii, random.rotation(), 22, 0.35f)) lumps.push_back(std::move(*extra));
+  std::optional<geometry::Convex> body = lump(random, glm::vec3(0.0f), radii, random.rotation(), 120, 0.3f);
+  if (!body) return {};
+  Parts rock{std::move(*body)};
+  int craters = random.between(6, 10);
+  for (int i = 0; i < craters; ++i) {
+    // A crater where the rock reaches furthest in a random direction.
+    glm::vec3 direction = random.direction();
+    glm::vec3 hit(0.0f);
+    float furthest = -std::numeric_limits<float>::max();
+    for (const geometry::Convex& part : rock) {
+      for (glm::vec3 corner : part.corners) {
+        if (glm::dot(corner, direction) > furthest) {
+          furthest = glm::dot(corner, direction);
+          hit = corner;
+        }
+      }
+    }
+    BlastSettings crater{.radius = size * random.between(0.2f, 0.45f), .fragments = 6, .smallest = 0.05f};
+    std::optional<Breakup> breakup = breakUp(rock, hit, direction, crater, static_cast<std::uint32_t>(random.between(0, 1 << 30)));
+    if (!breakup) continue;
+    // What's blown out is gone; the biggest piece left is the asteroid.
+    Parts* biggest = nullptr;
+    float biggestSize = 0.0f;
+    for (Breakup::Group& group : breakup->groups) {
+      if (group.fragment) continue;
+      float groupSize = sizeOf(group.parts);
+      if (groupSize > biggestSize) {
+        biggestSize = groupSize;
+        biggest = &group.parts;
+      }
+    }
+    if (biggest) rock = std::move(*biggest);
   }
-
-  RockShape rock;
-  auto mesh = std::make_shared<render::Mesh>();
-  for (const geometry::Convex& convex : lumps) {
-    rock.parts.push_back(convex.corners);
-    geometry::addFlatFaces(convex, *mesh);
+  // Craters side by side can leave walls between them thinner than rock would stand: those go,
+  // and the biggest piece still holding together is the asteroid.
+  std::erase_if(rock, [](const geometry::Convex& part) {
+    glm::vec3 middle = geometry::centroid(part);
+    float reach = 0.0f;
+    for (glm::vec3 corner : part.corners) reach = std::max(reach, glm::length(corner - middle));
+    return geometry::volume(part) < 0.2f * reach * reach * reach;
+  });
+  Parts largest;
+  float largestSize = 0.0f;
+  for (Parts& group : connectedGroups(std::move(rock))) {
+    float groupSize = sizeOf(group);
+    if (groupSize > largestSize) {
+      largestSize = groupSize;
+      largest = std::move(group);
+    }
   }
-  rock.mesh = std::move(mesh);
-  return rock;
+  return largest;
 }
+
+// "1,234,567"
+std::string withCommas(long long value) {
+  std::string digits = std::to_string(value);
+  for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3) digits.insert(static_cast<std::size_t>(i), ",");
+  return digits;
+}
+
+std::string massText(float kilograms) {
+  if (kilograms >= 1000.0f) return withCommas(std::llround(kilograms / 1000.0f)) + " t";
+  return withCommas(std::llround(kilograms)) + " kg";
+}
+
+// One body of rock: the asteroid, or anything broken off it.
+struct Piece {
+  physics::Body body;
+  Parts parts;
+  std::shared_ptr<const render::Mesh> mesh;
+  float mass = 0.0f;
+  bool breaking = false;  // a blast's breakup is being worked out
+};
+
+// A piece made away from the frame, ready to become a body: its parts, and the physics shape and
+// mesh built from them.
+struct Ready {
+  Parts parts;
+  physics::HullsShape shape;
+  std::shared_ptr<const render::Mesh> mesh;
+  bool fragment;
+};
+
+struct ReadyBreakup {
+  std::vector<Ready> pieces;
+  glm::vec3 center;  // the blast's center, in the old piece's space
+};
+
+// Everything slow about a break, done on another thread: the breakup, and every new piece's shape and mesh.
+std::optional<ReadyBreakup> prepareBreak(const Parts& parts, glm::vec3 hit, glm::vec3 normal, const BlastSettings& settings,
+                                         std::uint32_t seed, float density) {
+  std::optional<Breakup> breakup = breakUp(parts, hit, normal, settings, seed);
+  if (!breakup) return std::nullopt;
+  ReadyBreakup ready{{}, breakup->center};
+  for (Breakup::Group& group : breakup->groups) {
+    std::vector<std::vector<glm::vec3>> corners;
+    corners.reserve(group.parts.size());
+    for (const geometry::Convex& part : group.parts) corners.push_back(part.corners);
+    std::optional<physics::HullsShape> shape = physics::World::buildHulls(corners, density);
+    if (!shape) continue;
+    std::shared_ptr<const render::Mesh> mesh = meshOf(group.parts);
+    ready.pieces.push_back({std::move(group.parts), std::move(*shape), std::move(mesh), group.fragment});
+  }
+  return ready;
+}
+
+// A blast's breakup, worked out away from the frame, waiting to be applied to its piece.
+struct PendingBreak {
+  std::uint32_t body;
+  glm::vec3 hit;     // in the piece's space
+  glm::vec3 normal;  // in the piece's space
+  std::future<std::optional<ReadyBreakup>> result;
+};
 
 // A faceted ball of radius 1, for the explosion's flash.
 std::shared_ptr<const render::Mesh> makeBall() {
@@ -165,13 +261,18 @@ class Asteroid final : public Island {
     tuning.bind("rock.size", rockSize_);
     tuning.bind("rock.density", density_);
     tuning.bind("rock.color", rockColor_);
-    tuning.bind("blast.impulse", blastImpulse_);
+    tuning.bind("rock.smallest", blast_.smallest);
+    tuning.bind("blast.radius", blast_.radius);
+    tuning.bind("blast.fragments", fragments_);
+    tuning.bind("blast.speed", blastSpeed_);
     tuning.bind("blast.flash_size", flashSize_);
     tuning.bind("blast.light_reach", lightReach_);
     tuning.bind("blast.light_brightness", lightBrightness_);
     tuning.bind("laser.color", laserColor_);
     tuning.bind("space.sun_color", sunColor_);
     tuning.bind("space.starlight", starlight_);
+    tuning.bind("space.sun_size", sunSize_);
+    tuning.bind("space.shadow_distance", shadowDistance_);
 
     Input& input = context.input();
     // Flying: forward, back and sideways as the camera faces, and straight up and down. Each binding
@@ -188,8 +289,11 @@ class Asteroid final : public Island {
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
 
     DebugOptions& debug = context.debug();
-    debug.slider("Blast impulse (MN·s)", blastImpulse_, 0.0f, 2.0f, 0.02f);
-    debug.slider("Asteroid size (m)", rockSize_, 2.0f, 20.0f, 0.5f);
+    debug.slider("Blast radius (m)", blast_.radius, 0.3f, 6.0f, 0.1f);
+    debug.slider("Fragments per blast", fragments_, 2.0f, 60.0f, 1.0f);
+    debug.slider("Fragment speed (m/s)", blastSpeed_, 0.0f, 60.0f, 0.5f);
+    debug.slider("Smallest piece (m)", blast_.smallest, 0.1f, 2.0f, 0.05f);
+    debug.slider("Asteroid size (m)", rockSize_, 2.0f, 40.0f, 0.5f);
     debug.slider("Flying speed (m/s)", moveSpeed_, 1.0f, 60.0f, 1.0f);
     debug.button("New asteroid", [this] { newRockRequested_ = true; });
 
@@ -209,6 +313,7 @@ class Asteroid final : public Island {
     }
     physics::World& world = context.physics();
     if (input.pressed(reset_) || std::exchange(newRockRequested_, false)) newRock(world);
+    applyBreaks(world);
 
     // The mouse reports pixels moved; keys and sticks report how long they've been held, this frame.
     glm::vec2 turn = input.value(turnMouse_) * mouseTurn_ + input.value(turnStick_) * stickTurnSpeed_ +
@@ -238,22 +343,31 @@ class Asteroid final : public Island {
     if (input.pressed(fire_)) fire(world);
 
     hud_->setClass("crosshair", "shown", controller);
+    float largest = 0.0f;
+    for (const auto& [id, piece] : pieces_) largest = std::max(largest, piece.mass);
+    hud_->setText("count", std::format("{} {} · largest {}", pieces_.size(), pieces_.size() == 1 ? "piece" : "pieces", massText(largest)));
     hud_->setText("hint", controller ? kControllerHint : kKeyboardHint);
   }
 
   void draw(IslandContext& context, render::Scene& scene) override {
     physics::World& world = context.physics();
     scene.camera = camera();
-    scene.sunDirection = glm::normalize(glm::vec3(-0.6f, 0.35f, 0.7f));
+    scene.sunDirection = glm::normalize(glm::vec3(-1.0f, 0.45f, 0.25f));
     scene.sunColor = sunColor_;
     scene.skyColor = glm::vec3(0.0f);
     scene.ambientAbove = scene.ambientBelow = starlight_;
     scene.hazeRange = 0.0f;
     scene.stars = true;
+    scene.sunSize = glm::radians(sunSize_);
+    scene.shadows = true;
+    scene.shadowDistance = shadowDistance_;
 
-    physics::Pose pose = world.pose(rock_);
-    glm::mat4 rockTransform = glm::translate(glm::mat4(1.0f), pose.position) * glm::mat4_cast(pose.rotation);
-    scene.models.push_back({rockMesh_, rockTransform, rockColor_, render::Surface::Plain});
+    scene.models.reserve(pieces_.size() + flashes_.size());
+    for (const auto& [id, piece] : pieces_) {
+      physics::Pose pose = world.pose(piece.body);
+      glm::mat4 transform = glm::translate(glm::mat4(1.0f), pose.position) * glm::mat4_cast(pose.rotation);
+      scene.models.push_back({piece.mesh, transform, rockColor_, render::Surface::Rock});
+    }
 
     for (const Beam& beam : beams_) {
       float left = 1.0f - beam.age / kBeamSeconds;
@@ -289,20 +403,41 @@ class Asteroid final : public Island {
   }
 
   void newRock(physics::World& world) {
-    if (rockMade_) world.remove(rock_);
-    RockShape shape = makeRock(random_, rockSize_);
-    rock_ = world.addHulls({.parts = std::move(shape.parts),
-                            // Empty space: nothing slows the rock, and it never sleeps, however slowly it turns.
-                            .behavior = {.linearDamping = 0.0f, .angularDamping = 0.0f, .canSleep = false, .density = density_}});
-    rockMesh_ = std::move(shape.mesh);
-    rockMade_ = true;
-    // The camera starts back at a distance, facing the new asteroid.
-    eye_ = world.centerOfMass(rock_) + glm::vec3(0.4f, 0.25f, 1.0f) * rockSize_ * 3.4f;
-    glm::vec3 toward = glm::normalize(world.centerOfMass(rock_) - eye_);
+    // A breakup still being worked out belongs to the old asteroid; let it finish and drop it.
+    for (PendingBreak& pending : pendingBreaks_) pending.result.wait();
+    pendingBreaks_.clear();
+    for (const auto& [id, piece] : pieces_) world.remove(piece.body);
+    pieces_.clear();
+    std::optional<physics::Body> rock = addPiece(world, makeRock(random_, rockSize_), physics::Pose{glm::vec3(0.0f), glm::identity<glm::quat>()});
+    // The camera starts back at a distance, facing the new asteroid with the sun off to the left,
+    // so it shows both its lit side and its shadowed one.
+    glm::vec3 center = rock ? world.centerOfMass(*rock) : glm::vec3(0.0f);
+    // The distance grows less than the asteroid does, so a bigger one looks bigger.
+    eye_ = center + glm::normalize(glm::vec3(-0.55f, 0.25f, 1.0f)) * (rockSize_ * 1.3f + 22.0f);
+    glm::vec3 toward = glm::normalize(center - eye_);
     yaw_ = std::atan2(toward.x, toward.z);
     pitch_ = std::asin(toward.y);
     beams_.clear();
     flashes_.clear();
+  }
+
+  // Makes a body of rock from parts in its own space, placed at `pose`.
+  std::optional<physics::Body> addPiece(physics::World& world, Parts parts, const physics::Pose& pose) {
+    std::vector<std::vector<glm::vec3>> corners;
+    for (const geometry::Convex& part : parts) corners.push_back(part.corners);
+    std::optional<physics::HullsShape> shape = physics::World::buildHulls(corners, density_);
+    if (!shape) return std::nullopt;
+    std::shared_ptr<const render::Mesh> mesh = meshOf(parts);
+    return addPiece(world, Ready{std::move(parts), std::move(*shape), std::move(mesh), false}, pose);
+  }
+
+  physics::Body addPiece(physics::World& world, Ready ready, const physics::Pose& pose) {
+    physics::Body body = world.addHulls(ready.shape, {.position = pose.position,
+                                                       .rotation = pose.rotation,
+                                                       // Empty space: nothing slows the rock, and it never sleeps, however slowly it turns.
+                                                       .behavior = {.linearDamping = 0.0f, .angularDamping = 0.0f, .canSleep = false}});
+    pieces_.emplace(body.id, Piece{body, std::move(ready.parts), std::move(ready.mesh), world.mass(body)});
+    return body;
   }
 
   void fire(physics::World& world) {
@@ -321,25 +456,122 @@ class Asteroid final : public Island {
     }
     beams_.push_back({muzzle, hit->position});
     flashes_.push_back({hit->position, hit->normal});
-    // The blast pushes on the surface where it hits, straight into the rock.
-    world.addImpulse(hit->body, -hit->normal * blastImpulse_ * 1.0e6f, hit->position);
+
+    auto found = pieces_.find(hit->body.id);
+    if (found == pieces_.end()) return;
+    Piece& piece = found->second;
+    // A piece too small to break is only thrown, as a fragment would be.
+    if (sizeOf(piece.parts) < blast_.smallest) {
+      world.addImpulse(piece.body, -hit->normal * piece.mass * blastSpeed_, hit->position);
+      return;
+    }
+    if (piece.breaking) return;
+    piece.breaking = true;
+    // The breakup is worked out on another thread, in the piece's own space, so the frame never waits for it.
+    physics::Pose pose = world.simulatedPose(piece.body);
+    glm::quat back = glm::inverse(pose.rotation);
+    glm::vec3 localHit = back * (hit->position - pose.position);
+    glm::vec3 localNormal = back * hit->normal;
+    BlastSettings settings = blast_;
+    settings.fragments = static_cast<int>(fragments_);
+    std::uint32_t seed = static_cast<std::uint32_t>(random_.between(0, 1 << 30));
+    pendingBreaks_.push_back({piece.body.id, localHit, localNormal,
+                              std::async(std::launch::async, [parts = piece.parts, localHit, localNormal, settings, seed, density = density_] {
+                                return prepareBreak(parts, localHit, localNormal, settings, seed, density);
+                              })});
+  }
+
+  // Swaps each piece whose breakup is ready for the pieces it broke into: each keeps moving as the
+  // piece did, the fragments are thrown out from the blast, and what's left takes the push back.
+  void applyBreaks(physics::World& world) {
+    for (auto it = pendingBreaks_.begin(); it != pendingBreaks_.end();) {
+      if (it->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        ++it;
+        continue;
+      }
+      std::optional<ReadyBreakup> breakup = it->result.get();
+      auto found = pieces_.find(it->body);
+      if (found != pieces_.end()) {
+        found->second.breaking = false;
+        if (breakup) shatter(world, found->second, *breakup, it->normal);
+      }
+      it = pendingBreaks_.erase(it);
+    }
+  }
+
+  void shatter(physics::World& world, Piece& piece, ReadyBreakup& breakup, glm::vec3 hitNormal) {
+    physics::Body old = piece.body;
+    physics::Pose pose = world.simulatedPose(old);
+    glm::vec3 oldCenter = world.centerOfMass(old);
+    glm::vec3 velocity = world.linearVelocity(old);
+    glm::vec3 spin = world.angularVelocity(old);
+    glm::vec3 blastCenter = pose.position + pose.rotation * breakup.center;
+    world.remove(old);
+    pieces_.erase(old.id);
+
+    glm::vec3 thrown(0.0f);  // the momentum given to the fragments
+    std::optional<physics::Body> biggestLeft;
+    float biggestMass = 0.0f;
+    for (Ready& group : breakup.pieces) {
+      // The corner nearest the blast, where its push lands.
+      glm::vec3 nearest(0.0f);
+      float nearestDistance = std::numeric_limits<float>::max();
+      for (const geometry::Convex& part : group.parts) {
+        for (glm::vec3 corner : part.corners) {
+          glm::vec3 at = pose.position + pose.rotation * corner;
+          float distance = glm::length(at - blastCenter);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = at;
+          }
+        }
+      }
+      bool fragment = group.fragment;
+      std::optional<physics::Body> body = addPiece(world, std::move(group), pose);
+      // Every piece carries on as that part of the old one was moving, spin included.
+      glm::vec3 center = world.centerOfMass(*body);
+      world.setVelocity(*body, velocity + glm::cross(spin, center - oldCenter), spin);
+      float mass = pieces_.at(body->id).mass;
+      if (fragment) {
+        // Thrown away from the blast's center, hardest closest to it, and out of the crater: the
+        // blast escapes the way the surface faced, so nothing is driven into the rock. Pushed
+        // where it faces the blast, so it spins as it goes.
+        glm::vec3 outward = pose.rotation * hitNormal;
+        glm::vec3 away = center - blastCenter;
+        float distance = glm::length(away);
+        glm::vec3 direction = glm::normalize((distance > 1e-4f ? away / distance : outward) + outward);
+        float speed = blastSpeed_ * (1.0f - 0.6f * std::min(distance / blast_.radius, 1.0f));
+        glm::vec3 impulse = direction * mass * speed;
+        world.addImpulse(*body, impulse, nearest);
+        thrown += impulse;
+      } else if (mass > biggestMass) {
+        biggestMass = mass;
+        biggestLeft = body;
+      }
+    }
+    // What's left takes the push back: the momentum thrown out, in the opposite direction.
+    if (biggestLeft) world.addImpulse(*biggestLeft, -thrown, blastCenter);
   }
 
   // Tuning: defaults, until tuning.toml says otherwise.
-  float moveSpeed_ = 12.0f;
+  float moveSpeed_ = 20.0f;
   float mouseTurn_ = 0.004f;
   float stickTurnSpeed_ = 2.0f;
   float keyTurnSpeed_ = 1.5f;
-  float rockSize_ = 6.0f;
+  float rockSize_ = 18.0f;
   float density_ = 2500.0f;
   glm::vec3 rockColor_{0.2f, 0.18f, 0.16f};
-  float blastImpulse_ = 0.1f;  // millions of newton-seconds
+  BlastSettings blast_;
+  float fragments_ = 16.0f;
+  float blastSpeed_ = 12.0f;  // meters a second, for fragments nearest the blast
   float flashSize_ = 1.6f;
   float lightReach_ = 14.0f;
   float lightBrightness_ = 6.0f;
   glm::vec3 laserColor_{1.0f, 0.35f, 0.25f};
   glm::vec3 sunColor_{1.9f, 1.8f, 1.65f};
   glm::vec3 starlight_{0.018f, 0.02f, 0.026f};
+  float sunSize_ = 2.5f;          // degrees, from the sun's middle to its edge
+  float shadowDistance_ = 60.0f;  // meters from the camera that shadows reach
 
   ButtonAction fire_{}, reset_{}, quit_{};
   AxisAction rise_{};
@@ -347,9 +579,8 @@ class Asteroid final : public Island {
   ui::Document* hud_ = nullptr;
 
   Random random_;
-  physics::Body rock_{};
-  bool rockMade_ = false;
-  std::shared_ptr<const render::Mesh> rockMesh_;
+  std::unordered_map<std::uint32_t, Piece> pieces_;
+  std::vector<PendingBreak> pendingBreaks_;
   std::shared_ptr<const render::Mesh> ball_;
   glm::vec3 eye_{0.0f};
   float yaw_ = 0.0f;

@@ -1,10 +1,12 @@
 #include "render/renderer.hpp"
 
+#include "render/rock_noise.hpp"
 #include "render/shader_code.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
@@ -35,7 +37,22 @@ struct FrameData {
   glm::vec4 skyColor;        // w: haze range
   glm::vec4 lightCount;
   Light lights[Scene::kMaxLights];
+  glm::vec4 shadowMatrix[4];  // columns
+  glm::vec4 shadowSettings;
 };
+
+constexpr VkFormat kShadowFormat = VK_FORMAT_D32_SFLOAT;
+
+// Things up to this far toward the sun beyond the shadow area still cast shadows into it.
+constexpr float kCasterReach = 1000.0f;
+
+glm::mat4 shadowMatrixFor(const Renderer::ShadowArea& area) {
+  glm::mat4 view = glm::lookAt(area.center + area.toSun * (area.halfSize + kCasterReach), area.center, area.up);
+  glm::mat4 projection = glm::ortho(-area.halfSize, area.halfSize, -area.halfSize, area.halfSize, 0.0f,
+                                    2.0f * area.halfSize + kCasterReach);
+  projection[1][1] *= -1.0f;  // as the scene's, so triangles face the same way in both
+  return projection * view;
+}
 
 struct SkyPushConstants {
   glm::vec4 settings;  // x: stars on; y: a pixel's height in radians
@@ -45,6 +62,7 @@ float surfaceCode(Surface surface) {
   switch (surface) {
     case Surface::Checkered: return 0.0f;
     case Surface::Glowing: return 2.0f;
+    case Surface::Rock: return 3.0f;
     default: return 1.0f;
   }
 }
@@ -84,6 +102,29 @@ void flush(Gpu& gpu, const GpuBuffer& buffer) { vmaFlushAllocation(gpu.allocator
 
 }  // namespace
 
+Renderer::ShadowArea Renderer::shadowArea(const Scene& scene, float aspect) {
+  const Camera& camera = scene.camera;
+  glm::vec3 forward = glm::normalize(camera.target - camera.position);
+  float distance = scene.shadowDistance;
+  float halfHeight = distance * std::tan(camera.verticalFov * 0.5f);
+  float halfWidth = halfHeight * aspect;
+  // A ball around the part of the view within the shadow distance: its middle halfway along,
+  // reaching the far corners. The square holds the ball from any direction.
+  glm::vec3 center = camera.position + forward * (distance * 0.5f);
+  ShadowArea area;
+  area.halfSize = std::sqrt(distance * distance * 0.25f + halfWidth * halfWidth + halfHeight * halfHeight);
+  area.texel = 2.0f * area.halfSize / static_cast<float>(kShadowMapSize);
+  area.toSun = glm::normalize(scene.sunDirection);
+  glm::vec3 helper = std::abs(area.toSun.y) < 0.95f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+  area.right = glm::normalize(glm::cross(helper, area.toSun));
+  area.up = glm::cross(area.toSun, area.right);
+  // Its middle moves across the sunlight only in whole texels, so shadows don't crawl as the camera moves.
+  float across = std::floor(glm::dot(center, area.right) / area.texel) * area.texel;
+  float upward = std::floor(glm::dot(center, area.up) / area.texel) * area.texel;
+  area.center = area.right * across + area.up * upward + area.toSun * glm::dot(center, area.toSun);
+  return area;
+}
+
 Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
     : gpu_(gpu), mode_(mode), colorFormat_(colorFormat), size_(size) {
   if (mode_ == Mode::InterfaceOnly) {
@@ -96,6 +137,8 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   samples_ = (supported & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
 
   cube_ = buildCube();
+  createShadowMap();
+  createRockNoise();
   createFrameData();
   createLitPipeline(shaderCode("lit"));
   createSkyPipeline(shaderCode("sky"));
@@ -116,7 +159,12 @@ Renderer::~Renderer() {
     destroyBuffer(gpu_, old.mesh.indices);
   }
   VkDevice device = gpu_.device();
-  for (VkPipeline pipeline : {litPipeline_, skyPipeline_}) {
+  destroyImage(gpu_, shadowMap_);
+  destroyImage(gpu_, rockNoise_);
+  for (VkSampler sampler : {shadowSampler_, rockSampler_}) {
+    if (sampler) vkDestroySampler(device, sampler, nullptr);
+  }
+  for (VkPipeline pipeline : {litPipeline_, skyPipeline_, shadowPipeline_}) {
     if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
   }
   for (VkPipelineLayout layout : {litLayout_, skyLayout_}) {
@@ -161,27 +209,35 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
   vkDeviceWaitIdle(gpu_.device());
   if (name == "lit") {
     vkDestroyPipeline(gpu_.device(), litPipeline_, nullptr);
-    litPipeline_ = createPipeline(spirv, litLayout_, true);
+    vkDestroyPipeline(gpu_.device(), shadowPipeline_, nullptr);
+    litPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Lit);
+    shadowPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Shadow);
   } else if (name == "sky") {
     vkDestroyPipeline(gpu_.device(), skyPipeline_, nullptr);
-    skyPipeline_ = createPipeline(spirv, skyLayout_, false);
+    skyPipeline_ = createPipeline(spirv, skyLayout_, PipelineKind::Sky);
   }
 }
 
 void Renderer::createFrameData() {
   VkDevice device = gpu_.device();
-  VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                                       nullptr};
+  VkDescriptorSetLayoutBinding bindings[] = {
+      {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+  };
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 1;
-  layoutInfo.pBindings = &binding;
+  layoutInfo.bindingCount = 3;
+  layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &frameLayout_), "Creating the frame data layout");
 
-  VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight};
+  VkDescriptorPoolSize poolSizes[] = {
+      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2},
+  };
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   poolInfo.maxSets = kFramesInFlight;
-  poolInfo.poolSizeCount = 1;
-  poolInfo.pPoolSizes = &poolSize;
+  poolInfo.poolSizeCount = 2;
+  poolInfo.pPoolSizes = poolSizes;
   check(vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool_), "Creating the frame data pool");
 
   std::array<VkDescriptorSetLayout, kFramesInFlight> layouts;
@@ -195,13 +251,105 @@ void Renderer::createFrameData() {
   for (std::uint32_t i = 0; i < kFramesInFlight; ++i) {
     frameData_[i] = createBuffer(gpu_, sizeof(FrameData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
     VkDescriptorBufferInfo bufferInfo{frameData_[i].buffer, 0, sizeof(FrameData)};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = frameSets_[i];
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    write.pBufferInfo = &bufferInfo;
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    VkDescriptorImageInfo imageInfo{shadowSampler_, shadowMap_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo rockInfo{rockSampler_, rockNoise_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet writes[3]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
+                                   {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+    writes[0].dstSet = frameSets_[i];
+    writes[0].dstBinding = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[0].pBufferInfo = &bufferInfo;
+    writes[1].dstSet = frameSets_[i];
+    writes[1].dstBinding = 1;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pImageInfo = &imageInfo;
+    writes[2].dstSet = frameSets_[i];
+    writes[2].dstBinding = 2;
+    writes[2].descriptorCount = 1;
+    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[2].pImageInfo = &rockInfo;
+    vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
   }
+}
+
+// The shadow map starts out ready to be read, so frames without shadows can leave it alone.
+void Renderer::createShadowMap() {
+  shadowMap_ = createImage(gpu_, kShadowFormat, {kShadowMapSize, kShadowMapSize}, VK_SAMPLE_COUNT_1_BIT,
+                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+  VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  samplerInfo.magFilter = VK_FILTER_LINEAR;
+  samplerInfo.minFilter = VK_FILTER_LINEAR;
+  samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+  samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+  samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+  samplerInfo.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+  samplerInfo.compareEnable = VK_TRUE;
+  samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+  check(vkCreateSampler(gpu_.device(), &samplerInfo, nullptr, &shadowSampler_), "Creating the shadow sampler");
+  gpu_.submitAndWait([&](VkCommandBuffer commands) {
+    imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  });
+}
+
+void Renderer::createRockNoise() {
+  std::vector<std::int8_t> texels = makeRockNoise();
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  info.imageType = VK_IMAGE_TYPE_3D;
+  info.format = VK_FORMAT_R8G8B8A8_SNORM;
+  info.extent = {kRockNoiseSize, kRockNoiseSize, kRockNoiseSize};
+  info.mipLevels = kRockNoiseLevels;
+  info.arrayLayers = 1;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VmaAllocationCreateInfo allocation{};
+  allocation.usage = VMA_MEMORY_USAGE_AUTO;
+  check(vmaCreateImage(gpu_.allocator(), &info, &allocation, &rockNoise_.image, &rockNoise_.allocation, nullptr), "Creating the rock noise");
+  VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  viewInfo.image = rockNoise_.image;
+  viewInfo.viewType = VK_IMAGE_VIEW_TYPE_3D;
+  viewInfo.format = info.format;
+  viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, kRockNoiseLevels, 0, 1};
+  check(vkCreateImageView(gpu_.device(), &viewInfo, nullptr, &rockNoise_.view), "Creating the rock noise's view");
+
+  VkDeviceSize bytes = texels.size();
+  GpuBuffer staging = createBuffer(gpu_, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  std::memcpy(staging.mapped, texels.data(), bytes);
+  flush(gpu_, staging);
+  gpu_.submitAndWait([&](VkCommandBuffer commands) {
+    imageBarrier(commands, rockNoise_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    std::vector<VkBufferImageCopy> regions;
+    VkDeviceSize offset = 0;
+    for (std::uint32_t level = 0, n = kRockNoiseSize; level < kRockNoiseLevels; ++level, n /= 2) {
+      VkBufferImageCopy region{};
+      region.bufferOffset = offset;
+      region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+      region.imageExtent = {n, n, n};
+      regions.push_back(region);
+      offset += VkDeviceSize{n} * n * n * 4;
+    }
+    vkCmdCopyBufferToImage(commands, staging.buffer, rockNoise_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           static_cast<std::uint32_t>(regions.size()), regions.data());
+    imageBarrier(commands, rockNoise_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  });
+  destroyBuffer(gpu_, staging);
+
+  VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  samplerInfo.magFilter = VK_FILTER_LINEAR;
+  samplerInfo.minFilter = VK_FILTER_LINEAR;
+  samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+  samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+  check(vkCreateSampler(gpu_.device(), &samplerInfo, nullptr, &rockSampler_), "Creating the rock noise's sampler");
 }
 
 void Renderer::createLitPipeline(std::span<const std::uint32_t> spirv) {
@@ -209,7 +357,8 @@ void Renderer::createLitPipeline(std::span<const std::uint32_t> spirv) {
   layoutInfo.setLayoutCount = 1;
   layoutInfo.pSetLayouts = &frameLayout_;
   check(vkCreatePipelineLayout(gpu_.device(), &layoutInfo, nullptr, &litLayout_), "Creating the lit pipeline layout");
-  litPipeline_ = createPipeline(spirv, litLayout_, true);
+  litPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Lit);
+  shadowPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Shadow);
 }
 
 void Renderer::createSkyPipeline(std::span<const std::uint32_t> spirv) {
@@ -220,12 +369,15 @@ void Renderer::createSkyPipeline(std::span<const std::uint32_t> spirv) {
   layoutInfo.pushConstantRangeCount = 1;
   layoutInfo.pPushConstantRanges = &pushRange;
   check(vkCreatePipelineLayout(gpu_.device(), &layoutInfo, nullptr, &skyLayout_), "Creating the sky pipeline layout");
-  skyPipeline_ = createPipeline(spirv, skyLayout_, false);
+  skyPipeline_ = createPipeline(spirv, skyLayout_, PipelineKind::Sky);
 }
 
-// The scene pipeline draws instanced meshes with depth; the sky pipeline draws one screen-covering
-// triangle behind everything, from no vertex data.
-VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, bool scene) {
+// The lit pipeline draws instanced meshes with depth; the shadow pipeline draws the same into the
+// shadow map, depth only; the sky pipeline draws one screen-covering triangle behind everything,
+// from no vertex data.
+VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, PipelineKind kind) {
+  bool scene = kind != PipelineKind::Sky;
+  bool shadow = kind == PipelineKind::Shadow;
   VkDevice device = gpu_.device();
 
   VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -235,7 +387,8 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   check(vkCreateShaderModule(device, &moduleInfo, nullptr, &module), "Loading shaders");
 
   VkPipelineShaderStageCreateInfo stages[2]{};
-  stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module, "vertexMain", nullptr};
+  stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module,
+               shadow ? "shadowVertex" : "vertexMain", nullptr};
   stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module, "fragmentMain", nullptr};
 
   VkVertexInputBindingDescription bindings[] = {
@@ -268,12 +421,18 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
 
   VkPipelineRasterizationStateCreateInfo rasterization{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
   rasterization.polygonMode = VK_POLYGON_MODE_FILL;
-  rasterization.cullMode = scene ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+  // Shadows come from the sides facing away from the sun, so a surface lit by it never shadows itself.
+  rasterization.cullMode = shadow ? VK_CULL_MODE_FRONT_BIT : scene ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
   rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
   rasterization.lineWidth = 1.0f;
+  if (shadow) {
+    rasterization.depthBiasEnable = VK_TRUE;
+    rasterization.depthBiasConstantFactor = 1.0f;
+    rasterization.depthBiasSlopeFactor = 1.5f;
+  }
 
   VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-  multisample.rasterizationSamples = samples_;
+  multisample.rasterizationSamples = shadow ? VK_SAMPLE_COUNT_1_BIT : samples_;
 
   VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   depth.depthTestEnable = VK_TRUE;
@@ -293,13 +452,14 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   dynamic.pDynamicStates = dynamicStates;
 
   VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-  rendering.colorAttachmentCount = 1;
+  rendering.colorAttachmentCount = shadow ? 0 : 1;
   rendering.pColorAttachmentFormats = &colorFormat_;
-  rendering.depthAttachmentFormat = depthFormat_;
+  rendering.depthAttachmentFormat = shadow ? kShadowFormat : depthFormat_;
+  if (shadow) blend.attachmentCount = 0;
 
   VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   info.pNext = &rendering;
-  info.stageCount = 2;
+  info.stageCount = shadow ? 1 : 2;
   info.pStages = stages;
   info.pVertexInputState = &vertexInput;
   info.pInputAssemblyState = &inputAssembly;
@@ -463,10 +623,55 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     const PointLight& light = scene.lights[i];
     data.lights[i] = {glm::vec4(light.position, std::max(light.radius, 1e-3f)), glm::vec4(light.color, 0.0f)};
   }
+  bool shadows = scene.shadows && !batches.empty();
+  if (shadows) {
+    ShadowArea area = shadowArea(scene, aspect);
+    glm::mat4 shadowMatrix = shadowMatrixFor(area);
+    for (int c = 0; c < 4; ++c) data.shadowMatrix[c] = shadowMatrix[c];
+    float texelWorld = area.texel;
+    data.shadowSettings = glm::vec4(1.0f, 1.0f / static_cast<float>(kShadowMapSize), texelWorld * 1.5f, 0.0f);
+  }
   GpuBuffer& frameData = frameData_[frame % kFramesInFlight];
   std::memcpy(frameData.mapped, &data, sizeof(data));
   flush(gpu_, frameData);
   VkDescriptorSet frameSet = frameSets_[frame % kFramesInFlight];
+
+  // The shadow pass: every shape's depth as the sun sees it, before the scene reads it.
+  if (shadows) {
+    constexpr VkPipelineStageFlags2 depthStages =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE, depthStages,
+                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo shadowDepth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    shadowDepth.imageView = shadowMap_.view;
+    shadowDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    shadowDepth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    shadowDepth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    shadowDepth.clearValue.depthStencil = {1.0f, 0};
+    VkRenderingInfo shadowRendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    shadowRendering.renderArea = {{0, 0}, {kShadowMapSize, kShadowMapSize}};
+    shadowRendering.layerCount = 1;
+    shadowRendering.pDepthAttachment = &shadowDepth;
+    vkCmdBeginRendering(commands, &shadowRendering);
+    VkViewport shadowViewport{0.0f, 0.0f, static_cast<float>(kShadowMapSize), static_cast<float>(kShadowMapSize), 0.0f, 1.0f};
+    VkRect2D shadowScissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
+    vkCmdSetViewport(commands, 0, 1, &shadowViewport);
+    vkCmdSetScissor(commands, 0, 1, &shadowScissor);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &frameSet, 0, nullptr);
+    for (const Batch& batch : batches) {
+      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer};
+      VkDeviceSize offsets[] = {0, 0};
+      vkCmdBindVertexBuffers(commands, 0, 2, vertexBuffers, offsets);
+      vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+      vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
+    }
+    vkCmdEndRendering(commands);
+    imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  }
 
   // Attachments start fresh each frame. The barriers also wait for the previous frame's copy
   // out of the resolved image to finish before drawing over it.
@@ -535,11 +740,13 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
 
   // The sky last, so it's shaded only where nothing else was drawn.
-  SkyPushConstants sky{glm::vec4(scene.stars ? 1.0f : 0.0f, scene.camera.verticalFov / static_cast<float>(std::max(1u, size_.height)), 0.0f, 0.0f)};
+  SkyPushConstants sky{glm::vec4(scene.stars ? 1.0f : 0.0f, scene.camera.verticalFov / static_cast<float>(std::max(1u, size_.height)),
+                                 scene.sunSize, 0.0f)};
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyLayout_, 0, 1, &frameSet, 0, nullptr);
   vkCmdPushConstants(commands, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
   vkCmdDraw(commands, 3, 1, 0, 0);
+
   vkCmdEndRendering(commands);
 
   if (overlay) {

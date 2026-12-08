@@ -31,8 +31,10 @@ struct Camera {
 };
 
 // Plain and checkered surfaces are lit; a glowing one shows its color as it is, unlit, like a
-// flame or a laser.
-enum class Surface : std::uint8_t { Plain, Checkered, Glowing };
+// flame or a laser. Rock is lit, bumpy and mottled: its texture comes from where each point is in
+// the shape's own space, in meters, so it moves with the shape and carries on across a cut, as long
+// as the pieces keep the space of the shape they came from.
+enum class Surface : std::uint8_t { Plain, Checkered, Glowing, Rock };
 
 // A shape made of triangles, in its own space. One Mesh is shared by everything drawn with it:
 // the renderer keeps its copy on the GPU for as long as the Mesh exists, so make it once, not
@@ -87,6 +89,12 @@ struct Scene {
   float hazeRange = 120.0f;
   // A field of stars behind everything.
   bool stars = false;
+  // The sun's disc in the sky, this many radians across from its middle to its edge; 0 for none.
+  float sunSize = 0.0f;
+  // Whether shapes cast shadows from the sun on each other, within shadowDistance meters of the
+  // camera. Glowing surfaces never do.
+  bool shadows = false;
+  float shadowDistance = 80.0f;
   std::vector<Box> boxes;
   std::vector<Model> models;
   std::vector<PointLight> lights;  // the first kMaxLights shine
