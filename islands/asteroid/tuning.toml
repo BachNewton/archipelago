@@ -10,15 +10,22 @@ key_turn_speed = 1.5      # radians a second, from the arrow keys
 size = 18.0               # meters, roughly its radius; a new asteroid takes it
 density = 2500.0          # kilograms per cubic meter, about that of real rock
 color = [0.2, 0.18, 0.16]
-smallest = 0.35           # meters: pieces smaller than this don't break
+strength = 100.0          # thousands of joules to break a cubic meter; real rock takes about this
+smallest = 0.35           # meters: no piece comes out smaller, and smaller pieces don't break
+grain = 0.1               # meters: the tiny cracks all rock is full of; a flaw this many times bigger gives way that many times easier
+locked_energy = 500.0     # joules a square meter of crack lets go when a flaw gives way, springing the sides apart
+test_cube = false         # a cube in place of the asteroid, to see how breaking works
+seed = 0                  # above zero, every new rock and its breaks come out the same, for side-by-side clips
 
 [blast]
-radius = 1.5              # meters around the hit that break
-fragments = 16            # the most fragments one blast makes
-speed = 12.0              # meters a second the fragments nearest the blast fly at
+energy = 1.2              # millions of joules each laser shot lets loose: a crater of about 1.8 m
+motion_share = 0.05       # the share of the energy left after breaking that sets pieces moving
 flash_size = 1.6          # meters
 light_reach = 14.0        # meters the flash lights
 light_brightness = 6.0
+
+[view]
+show_breaking = false     # every convex part in a color of its own, and the last blast marked
 
 [laser]
 color = [1.0, 0.35, 0.25]

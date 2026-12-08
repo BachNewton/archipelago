@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace archipelago {
 
@@ -37,6 +38,16 @@ struct HeadlessOptions {
   int timedFrames = 0;
   bool showStats = false;      // draw the stats overlay, fed with the timed frames if any
   bool showDebugMenu = false;  // draw the debug menu, open
+  // When above zero, records this many seconds to a video at `output` instead of one picture,
+  // starting after the simulated frames, at this many frames a second.
+  double recordSeconds = 0.0;
+  int recordFramesPerSecond = 24;
+  // Input played from a file, its times counted from the start of the run (so a recording that
+  // should start with it wants frames = 0); see InputScript for its form. Without one, nothing
+  // is pressed.
+  std::filesystem::path inputScript;
+  // Tuning values that override the island's file, each "key = value" as the file would put it.
+  std::vector<std::string> tuning;
   GraphicsOptions graphics;
 };
 

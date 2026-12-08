@@ -8,6 +8,7 @@ add_library(archipelago_engine STATIC
   src/geometry/convex.cpp
   src/input/input.cpp
   src/input/input_driver.cpp
+  src/input/input_script.cpp
   src/physics/world.cpp
   src/render/gpu.cpp
   src/render/png.cpp
@@ -20,6 +21,7 @@ add_library(archipelago_engine STATIC
   src/runtime/app_runtime.cpp
   src/runtime/headless.cpp
   src/runtime/tuning_loader.cpp
+  src/runtime/video_writer.cpp
   src/runtime/window_icon.cpp
   src/runtime/windowed.cpp
   src/stats/system_monitor.cpp

@@ -55,6 +55,10 @@ that island directly.
   --time <n>            headless: then time n more frames and report their frame times
   --stats               headless: draw the stats overlay
   --debug-menu          headless: draw the debug menu, open
+  --record <seconds>    headless: record a video of this long to --out (an .mp4; needs ffmpeg on the PATH)
+  --fps <n>             headless: the video's frames a second (default 24)
+  --script <file>       headless: play input from this file, timed from the start (see input_script.hpp)
+  --tune <key=value>    headless: override one of the island's tuning values, e.g. blast.speed=6; repeatable
   --gpu <name>          prefer the GPU whose name contains this
   --validation          check rendering with Vulkan's validation layer and fail on any error
   --no-validation       skip that check (it runs by default in debug builds)
@@ -127,6 +131,17 @@ std::optional<Arguments> parse(int argc, char** argv) {
       arguments.headlessOptions.showStats = true;
     } else if (arg == "--debug-menu") {
       arguments.headlessOptions.showDebugMenu = true;
+    } else if (arg == "--record") {
+      arguments.headlessOptions.recordSeconds = parseInt(value(), "--record");
+    } else if (arg == "--fps") {
+      arguments.headlessOptions.recordFramesPerSecond = parseInt(value(), "--fps");
+    } else if (arg == "--script") {
+      arguments.headlessOptions.inputScript = std::string(value());
+    } else if (arg == "--tune") {
+      std::string setting(value());
+      std::size_t equals = setting.find('=');
+      if (equals == std::string::npos) throw std::runtime_error("--tune takes <key>=<value>, such as blast.speed=6");
+      arguments.headlessOptions.tuning.push_back(setting.substr(0, equals) + " = " + setting.substr(equals + 1));
     } else if (arg == "--time") {
       arguments.headlessOptions.timedFrames = parseInt(value(), "--time");
     } else if (arg == "--gpu") {

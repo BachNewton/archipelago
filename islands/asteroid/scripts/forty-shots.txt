@@ -1,0 +1,89 @@
+# A stress test: 40 shots in 10 seconds, the view sweeping slowly across the asteroid so they
+# land all over its near side. Time what's left afterwards:
+#   archipelago --island asteroid --headless --frames 720 --time 300 --script islands/asteroid/scripts/forty-shots.txt
+0.0   pointer 0.5 0.5
+0.0   turn_keys 0.05 0.03
+2.5   turn_keys -0.05 -0.03
+5.0   turn_keys -0.05 0.03
+7.5   turn_keys 0.05 -0.03
+10.0  turn_keys 0 0
+0.10  fire press
+0.20  fire release
+0.35  fire press
+0.45  fire release
+0.60  fire press
+0.70  fire release
+0.85  fire press
+0.95  fire release
+1.10  fire press
+1.20  fire release
+1.35  fire press
+1.45  fire release
+1.60  fire press
+1.70  fire release
+1.85  fire press
+1.95  fire release
+2.10  fire press
+2.20  fire release
+2.35  fire press
+2.45  fire release
+2.60  fire press
+2.70  fire release
+2.85  fire press
+2.95  fire release
+3.10  fire press
+3.20  fire release
+3.35  fire press
+3.45  fire release
+3.60  fire press
+3.70  fire release
+3.85  fire press
+3.95  fire release
+4.10  fire press
+4.20  fire release
+4.35  fire press
+4.45  fire release
+4.60  fire press
+4.70  fire release
+4.85  fire press
+4.95  fire release
+5.10  fire press
+5.20  fire release
+5.35  fire press
+5.45  fire release
+5.60  fire press
+5.70  fire release
+5.85  fire press
+5.95  fire release
+6.10  fire press
+6.20  fire release
+6.35  fire press
+6.45  fire release
+6.60  fire press
+6.70  fire release
+6.85  fire press
+6.95  fire release
+7.10  fire press
+7.20  fire release
+7.35  fire press
+7.45  fire release
+7.60  fire press
+7.70  fire release
+7.85  fire press
+7.95  fire release
+8.10  fire press
+8.20  fire release
+8.35  fire press
+8.45  fire release
+8.60  fire press
+8.70  fire release
+8.85  fire press
+8.95  fire release
+9.10  fire press
+9.20  fire release
+9.35  fire press
+9.45  fire release
+9.60  fire press
+9.70  fire release
+9.85  fire press
+9.95  fire release

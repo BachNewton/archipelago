@@ -135,6 +135,7 @@ class Input {
 
  private:
   friend class InputDriver;
+  friend class InputScript;
   std::unique_ptr<State> state_;
 };
 

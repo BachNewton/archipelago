@@ -114,3 +114,8 @@ engine; the engine never uses an island; islands never use each other. CMake enf
   matches it.
 - Check your own work without the owner looking: `--headless` renders a frame to a PNG
   (`--stats`, `--debug-menu` and `--time` add the overlay, the menu and frame timings).
+- When motion is the question, show the owner a video, not stills: `--record <seconds>` writes
+  an MP4 (24 FPS by default, through ffmpeg), `--script` plays input from a file by action name,
+  and `--tune key=value` overrides tuning, so versions of one moment can be recorded and put
+  side by side. An island waits for its background work when `realTime()` is false, so a
+  recording is what a player would see.

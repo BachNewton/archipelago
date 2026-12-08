@@ -1,11 +1,13 @@
 #include <archipelago/core/log.hpp>
 #include <archipelago/engine/runtime.hpp>
 
+#include "input/input_script.hpp"
 #include "render/gpu.hpp"
 #include "render/png.hpp"
 #include "render/renderer.hpp"
 #include "runtime/engine_options.hpp"
 #include "runtime/tuning_loader.hpp"
+#include "runtime/video_writer.hpp"
 #include "stats/system_monitor.hpp"
 #include "ui/debug_menu.hpp"
 #include "ui/rml_interface.hpp"
@@ -14,6 +16,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -31,23 +36,34 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   ui.resize(size, 1.0f);
 
   physics::World world;
-  input::Input input;  // nothing is pressed in a headless run
+  input::Input input;  // nothing is pressed in a headless run, unless a script plays it
+  std::optional<input::InputScript> script;
+  if (!options.inputScript.empty()) script = input::InputScript::read(options.inputScript);
   EngineSettings settings;
   DebugOptions debug;
   Tuning tuning;
   ui::RmlInterface islandInterface(ui);
   AppContext::Window window;
   window.size = [&] { return glm::vec2(static_cast<float>(options.width), static_cast<float>(options.height)); };
-  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning);
+  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning, false);
   addEngineOptions(debug, settings, std::string(entry.info.name));
   std::unique_ptr<Island> island = entry.create();
   island->start(context);
   if (auto problem = applyTuning(tuning, readTuning(entry.files))) log::warn("{}", *problem);
+  if (!options.tuning.empty()) {
+    std::string overrides;
+    for (const std::string& line : options.tuning) overrides += line + "\n";
+    if (auto problem = applyTuning(tuning, overrides)) throw std::runtime_error("--tune: " + *problem);
+  }
   const float step = 1.0f / island->physicsStepsPerSecond();
-  for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) {
+  double time = 0.0;  // simulated seconds since the run began
+  auto simulate = [&] {
+    if (script) script->apply(input, time, step);
     island->update(context, step);
     world.step(step);
-  }
+    time += step;
+  };
+  for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) simulate();
 
   // The engine's own interface, when asked for: the stats overlay and the debug menu.
   std::unique_ptr<ui::StatsOverlay> statsOverlay;
@@ -69,8 +85,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     auto since = [](Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); };
     for (int frame = 0; frame < options.timedFrames; ++frame) {
       auto start = Clock::now();
-      island->update(context, step);
-      world.step(step);
+      simulate();
       simulating.push_back(since(start));
       auto drawStart = Clock::now();
       render::Scene timed;
@@ -96,16 +111,37 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     report("drawing", drawing);
   }
 
-  render::Scene scene;
-  island->draw(context, scene);
-  if (monitor) std::this_thread::sleep_for(std::chrono::milliseconds(600));  // let the monitor take a sample
-  if (statsOverlay) statsOverlay->update(1.0f / 60.0f, monitor ? monitor->latest() : std::nullopt, std::nullopt, gpu.name(), true);
-  debugMenu->update({}, 0.0f);
-  ui.update();
-  ++frameNumber;
-  render::Pixels pixels = renderer.capture(scene, drawUi);
-  render::writePng(options.output, pixels);
-  log::info("Rendered frame {} ({}x{}) to {}", options.frames, options.width, options.height, options.output.string());
+  if (options.recordSeconds > 0.0) {
+    // A video: frames at even times, physics stepping between them as it would in play.
+    const int perSecond = options.recordFramesPerSecond;
+    const int count = static_cast<int>(std::lround(options.recordSeconds * perSecond));
+    VideoWriter video(options.output, size.width, size.height, perSecond);
+    const double start = time;
+    for (int frame = 0; frame < count && !context.quitRequested(); ++frame) {
+      double at = start + static_cast<double>(frame) / perSecond;
+      while (time + step * 0.5 < at) simulate();
+      render::Scene scene;
+      island->draw(context, scene);
+      debugMenu->update({}, 0.0f);
+      ui.update();
+      ++frameNumber;
+      video.add(renderer.capture(scene, drawUi));
+    }
+    video.finish();
+    log::info("Recorded {:.1f} s ({} frames, {} a second, {}x{}) to {}", options.recordSeconds, count, perSecond, options.width,
+              options.height, options.output.string());
+  } else {
+    render::Scene scene;
+    island->draw(context, scene);
+    if (monitor) std::this_thread::sleep_for(std::chrono::milliseconds(600));  // let the monitor take a sample
+    if (statsOverlay) statsOverlay->update(1.0f / 60.0f, monitor ? monitor->latest() : std::nullopt, std::nullopt, gpu.name(), true);
+    debugMenu->update({}, 0.0f);
+    ui.update();
+    ++frameNumber;
+    render::Pixels pixels = renderer.capture(scene, drawUi);
+    render::writePng(options.output, pixels);
+    log::info("Rendered frame {} ({}x{}) to {}", options.frames, options.width, options.height, options.output.string());
+  }
 
   debugMenu.reset();
   statsOverlay.reset();

@@ -1,0 +1,8 @@
+# The first shot at a fresh rock: fly in for a second, then fire at the middle of the view.
+# Record it from 1.1 s in (--frames 66), so the clip opens just before the shot:
+#   archipelago --island asteroid --headless --frames 66 --record 4 --script islands/asteroid/scripts/first-hit.txt --out out/first-hit.mp4
+0.0   pointer 0.5 0.5
+0.0   move 0 1
+1.0   move 0 0
+1.4   fire press
+1.5   fire release

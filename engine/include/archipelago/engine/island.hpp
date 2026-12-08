@@ -14,17 +14,22 @@ namespace archipelago {
 // What an island gets from the engine while it runs: everything an app gets, and its world.
 class IslandContext : public AppContext {
  public:
-  IslandContext(AppContext app, physics::World& physics, DebugOptions& debug, Tuning& tuning)
-      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning) {}
+  IslandContext(AppContext app, physics::World& physics, DebugOptions& debug, Tuning& tuning, bool realTime = true)
+      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning), realTime_(realTime) {}
 
   physics::World& physics() { return physics_; }
   DebugOptions& debug() { return debug_; }
   Tuning& tuning() { return tuning_; }
+  // Whether frames keep pace with the clock. Headless runs don't, so work an island hands to
+  // another thread should be waited for there: otherwise it lands frames later than in play, by
+  // how fast the machine happens to be, and a recording isn't what a player would see.
+  bool realTime() const { return realTime_; }
 
  private:
   physics::World& physics_;
   DebugOptions& debug_;
   Tuning& tuning_;
+  bool realTime_;
 };
 
 class Island {
