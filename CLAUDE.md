@@ -80,12 +80,25 @@ controller, designed in from the start.
 - Velopack for installing and updating: publishing never means sending players anything;
   an installed app sees it's out of date and updates in one click. Its C++ library comes
   from Velopack's releases, not vcpkg.
-- Multiplayer: real time, usually 2 to 6 players, 15 at most. It must just work with no
-  setup and cost nothing to run: one player hosts, others join, peer to peer with a
-  relay fallback. The library is chosen when multiplayer is built.
-- Hosting: anything published (updates, assets) lives on GitHub unless GitHub is a poor
-  fit for it. The source is public at github.com/BachNewton/archipelago, with no license,
-  like most of the owner's public repos, and releases are published there.
+- Multiplayer: in real time or turn by turn, usually 2 to 6 players, 15 at most. It must
+  just work with no setup and cost nothing to run. In real time, one player hosts and
+  others join, peer to peer with a relay fallback; the library is chosen when it's built.
+  A turn-based game's state waits on a server between turns, so no player is its host.
+- Hosting: the source and the app's releases are on GitHub, public at
+  github.com/BachNewton/archipelago, with no license, like most of the owner's public repos.
+  Everything else the app reaches online is on Cloudflare's free plan, in one account:
+  large assets in R2 (free to download, however often); Workers with Durable Objects for
+  finding players by room code, for turn-based games and for saved state; and Cloudflare's
+  relay for players who can't connect directly. Its code is TypeScript, the one part not in
+  C++, because Workers run JavaScript.
+- Cloudflare must never charge the owner anything: a card is on file only because R2 asks
+  for one. Workers and Durable Objects stay on the Workers Free plan, where going past a
+  limit makes requests fail rather than bill. R2 can bill and has no cap, so its bucket is
+  never public (no r2.dev address, no custom domain): players reach it only through our
+  Worker, whose free 100,000 requests a day keep reads far under R2's free 10 million a
+  month, and only our own upload tool writes to it, keeping it under 8 GB of the free 10.
+  An email alert goes out at 8 GB stored and another at the first cent of spend. The relay
+  bills past 1,000 GB a month, so it gets its own guard when multiplayer is built.
 - Releases are unsigned for now: the first run of a browser-downloaded copy shows
   Windows' warning; updates, fetched by the app itself, never do.
 
@@ -93,9 +106,11 @@ controller, designed in from the start.
 
 One executable holds every island's code. The launcher starts each island as its own
 process of it and hides until the island quits; `--island <slug>` runs one on its own,
-and a build with one island opens it directly. Each island's assets are in the repo and
-ship inside the app. Islands download their assets separately only once one has assets that
-don't belong in GitHub.
+and a build with one island opens it directly. An asset under about 1 MB (a font, an
+icon) is in the repo and ships inside the app. A bigger one, like a model and its textures,
+stays out of git: it's stored on Cloudflare, and an island downloads its own the first time
+it's opened. Git keeps every version of a file forever and every clone carries them all,
+which costs nothing for code but adds a big file's whole size each time it changes.
 
 Layout: `engine/` (shared code), `islands/<slug>/`, `client/` (the app: launcher and
 updating), `builds/`, `tools/` (development tooling), `docs/`. Islands use only the
