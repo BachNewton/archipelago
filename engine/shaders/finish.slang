@@ -9,14 +9,25 @@
 [[vk::binding(6, 0)]] RWStructuredBuffer<Lighting> lighting;
 [[vk::binding(7, 0)]] Sampler2D picture;
 [[vk::binding(8, 0)]] StructuredBuffer<Lighting> lightingRead;
+// The patterns glare makes around a bright light (glare.hpp), each the eye a moment apart: how much
+// brighter than its ring's average each point is, by color, reaching kGlarePatternDegrees out.
+[[vk::binding(9, 0)]] Sampler2DArray glarePatterns;
+static const uint kGlareFrames = 8;
+static const float kGlarePatternDegrees = 12.0;
 
 // What the renderer tells it, by push constant; its FinishConstants matches it.
 struct FinishConstants {
-    // x: 1 to expose and tone map; z: the frame's number, which moves the dither
+    // x: 1 to expose and tone map; y: seconds since the start, which move the glare; z: the frame's
+    // number, which moves the dither; w: the sun's radius, in radians
     float4 finish;
     // y: 1 to settle the exposure at once rather than adapt; z: seconds since the last frame;
     // w: exposure compensation, in stops
     float4 exposure;
+    // xy: where the sun is in the picture, 0 to 1; z: the picture's height in degrees of view;
+    // w: 1 when the sun is ahead of the camera
+    float4 sun;
+    // x: the sun's height above the horizon the camera sees, in degrees
+    float4 horizon;
 };
 [[vk::push_constant]] ConstantBuffer<FinishConstants> constants;
 
@@ -96,7 +107,9 @@ VertexOutput vertexMain(uint vertex: SV_VulkanVertexID) {
 }
 
 // Khronos' PBR Neutral: colors as they are up to near full brightness, then compressed, keeping
-// their hue, so a sunset stays orange rather than going white.
+// their hue, so a sunset stays orange rather than going white. Its toe darkens the darkest colors a
+// little, which deepens blacks and makes twilight's colors richer than real; the owner kept it
+// whole, comparing it with half and with none, which washed the colors out.
 float3 neutral(float3 color) {
     const float startCompression = 0.8 - 0.04;
     const float desaturation = 0.15;
@@ -115,6 +128,86 @@ float3 neutral(float3 color) {
 float toEncoded(float linear) { return linear <= 0.0031308 ? linear * 12.92 : 1.055 * pow(linear, 1.0 / 2.4) - 0.055; }
 float toLinear(float encoded) { return encoded <= 0.04045 ? encoded / 12.92 : pow((encoded + 0.055) / 1.055, 2.4); }
 
+// Glare: light from the sun scattered inside the eye, a veil over everything near it that hides
+// the edge of its disc, with fine needles fanning out (the ciliary corona), in the pattern the
+// eye's pupil, lens and lashes give it (glare.hpp). How bright the veil is follows Stiles and
+// Holladay's measure of glare in the eye: ten times the light reaching the eye, in lux, over the
+// angle from the light in degrees, squared; so it fades as the air dims the sun.
+// The owner chose these, judging the sun live in Sky Lab: the veil at 0.3 of the eye's measured
+// glare, and the needles at a trace in daylight, so the noon sun is a soft blaze, not a sparkle.
+static const float kGlareStrength = 0.3;
+// How strongly the needles show in full daylight, against the veil.
+static const float kDaylightNeedles = 0.04;
+float3 glare(float2 uv, Lighting light) {
+    if (constants.sun.w < 0.5 || kGlareStrength <= 0.0) return 0.0;
+    uint width, height;
+    picture.GetDimensions(width, height);
+    float degreesPerPixel = constants.sun.z / float(height);
+    float2 offset = (uv - constants.sun.xy) * float2(width, height) * degreesPerPixel;
+    float degrees = length(offset);
+    // Only as much of the sun as shows gives glare. Its setting behind the Earth's horizon is
+    // already in the light reaching the eye, smoothly; what the picture tells is whether land or
+    // anything else is in front of it: points across its disc above the horizon, each counting
+    // for more the further it's past far brighter than the scene, as only the sun's disc is (even
+    // the glow around it is far dimmer). Points at or below the horizon line say nothing, since the
+    // picture there is a pixel or two of ground.
+    float shown = 1.0;
+    float sunRadius = constants.finish.w;
+    if (all(constants.sun.xy >= 0.0) && all(constants.sun.xy <= 1.0) && sunRadius > 0.0) {
+        float discLight = light.exposure.z * 3000.0;
+        float radiusDegrees = sunRadius * 57.2957795;
+        float2 radiusUv = radiusDegrees / degreesPerPixel / float2(width, height);
+        float lit = 0.0, count = 0.0;
+        for (int i = -2; i <= 2; ++i) {
+            for (int j = -2; j <= 2; ++j) {
+                float2 p = float2(i, j) * 0.4;
+                if (dot(p, p) > 0.81) continue;
+                // The picture's y runs down, so a point lower on the disc is nearer the horizon.
+                if (constants.horizon.x - p.y * radiusDegrees < 2.0 * degreesPerPixel) continue;
+                float there = dot(picture.SampleLevel(constants.sun.xy + p * radiusUv, 0.0).rgb, kLuminance) / max(light.exposure.x, 1e-12);
+                lit += saturate(log10(max(there, 1e-12) / discLight) * 0.5 + 0.5);
+                count += 1.0;
+            }
+        }
+        if (count > 0.0) shown = lit / count;
+    }
+    float veil = 10.0 / (degrees * degrees + 0.1);
+    // The eye is never still: its pupil flickers wider and narrower and the particles in its lens
+    // drift, so the needles keep dissolving and re-forming. Every moment of the eye is mixed in at
+    // once, each fading in and out at its own slow, uneven pace, so no one pattern ever shows on
+    // its own; the mix's contrast is brought back to one pattern's, which mixing would soften. The
+    // whole swells and shrinks a little with the pupil. It fades out toward its edge, read at the
+    // size that suits the screen.
+    float3 pattern = 1.0;
+    if (degrees < kGlarePatternDegrees) {
+        float time = constants.finish.y;
+        float breathing = 1.0 + 0.015 * sin(time * 1.7) + 0.01 * sin(time * 4.3 + 1.3);
+        float2 at = offset / (kGlarePatternDegrees * breathing) * 0.5 + 0.5;
+        float lod = log2(max(512.0 / (2.0 * kGlarePatternDegrees) * degreesPerPixel, 1.0));
+        float3 mixed = 0.0;
+        float weights = 0.0, squares = 0.0;
+        for (uint frame = 0; frame < kGlareFrames; ++frame) {
+            float f = float(frame);
+            float w = 0.5 + 0.5 * sin(time * (0.9 + 0.37 * f) + f * 2.4) * sin(time * (0.53 + 0.21 * f) + f * 1.1);
+            w *= w;
+            mixed += glarePatterns.SampleLevel(float3(at, f), lod).rgb * w;
+            weights += w;
+            squares += w * w;
+        }
+        mixed /= max(weights, 1e-6);
+        pattern = max(1.0 + (mixed - 1.0) * sqrt(weights * weights / max(squares, 1e-6)), 0.0);
+    }
+    pattern = lerp(pattern, 1.0, smoothstep(0.6, 1.0, degrees / kGlarePatternDegrees));
+    // The colors at the needles' tips, faint: in an eye the speckle of particles at many depths in
+    // the lens averages most of the color out, which one pattern can't.
+    pattern = lerp(dot(pattern, kLuminance), pattern, 0.35);
+    // The needles stand out against the dark, from a wide pupil, as from a light on a dark night;
+    // in daylight the pupil is small and the needles are lost in the veil's broad blaze.
+    float dark = saturate((3.0 - log10(max(light.exposure.z, 1e-6))) / 4.0);
+    pattern = 1.0 + (pattern - 1.0) * lerp(kDaylightNeedles, 1.0, dark);
+    return light.sun.rgb * veil * pattern * kGlareStrength * shown;
+}
+
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     float3 color = picture.SampleLevel(input.uv, 0.0).rgb;
@@ -123,6 +216,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     float drawnAt = max(light.exposure.x, 1e-12);
     float luminance = dot(color, kLuminance) / drawnAt;
     color *= light.exposure.y / drawnAt;
+    color += glare(input.uv, light) * light.exposure.y;
     // In the dark, colors fade toward a cool grey, as eyes see them: by rods, which see no color.
     // Where the light itself is bright enough for cones, as in a dawn glow on a dark night, its
     // color stays.

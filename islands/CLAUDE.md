@@ -7,6 +7,9 @@ Each island is a folder here, `islands/<slug>/`, with:
 - optionally `tuning.toml`, for values to adjust without touching code;
 - optionally `downloads/` and `downloads.toml`, for files too big for git (see the root
   `CLAUDE.md`), which the island reaches through `context.cargo()`;
+- `credits.toml`, if any of its art was made by others: an `[[art]]` for each artist, with who
+  it's `by`, what they `made` and where it's from, what it `became` in the island, and its
+  `license` in brief. The launcher's credits page shows it, built into the app.
 - its own `CLAUDE.md`: its kind and the owner's intent for it, and what the code doesn't say.
 
 List it in a build's file in `builds/` to put it in the app. Every island quits on Escape

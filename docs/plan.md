@@ -49,12 +49,6 @@ Phases, each ending in something to see:
 Sound waits; seasons (the date moving on each day, with snow and sea ice: the owner's winter
 references show snow capping the boulders, thin plates of ice, and a low sun across them) come after.
 
-## Credits
-
-A credits page in the launcher: the libraries built into the app and the font, whose licenses
-require their notice to ship with it, and each island's art sources. Separate from Skerry, and
-due before the next release.
-
 ## Waiting for a reason
 
 - **Mesh shaders.** As an upgrade on GPUs that have them, once a scene's geometry is what
@@ -62,6 +56,9 @@ due before the next release.
 - **The moon.** Its path, its phases and the light it gives, as a problem of its own; the sky
   has none until then.
 
+- **Light shafts at the asteroid.** Dust around the asteroid, lit from behind it, would show the
+  sunlight as beams, with the asteroid and its broken pieces carving dark shafts of shadow through
+  them (volumetric light and shadows): a cool look for Asteroid someday.
 - **Rough broken faces.** The asteroid's broken faces are flat cuts, the usual look of
   computed fracture and cleaner than real rock. Rougher faces wait until the flat ones
   look too neat.

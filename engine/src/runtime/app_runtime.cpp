@@ -6,6 +6,7 @@
 #include <archipelago/engine/runtime.hpp>
 
 #include "input/input_driver.hpp"
+#include "input/input_script.hpp"
 #include "render/gpu.hpp"
 #include "render/png.hpp"
 #include "render/presenter.hpp"
@@ -18,6 +19,7 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace archipelago {
@@ -123,10 +125,17 @@ int runHeadless(App& app, const HeadlessOptions& options) {
     ui::Ui ui(gpu, kFormat);
     ui.resize(size, 1.0f);
     ui::RmlInterface interface(ui);
-    input::Input input;
+    input::Input input;  // nothing is pressed, unless a script plays it
+    std::optional<input::InputScript> script;
+    if (!options.inputScript.empty()) script = input::InputScript::read(options.inputScript);
     AppContext context(input, interface, AppContext::Window{});
     app.start(context);
-    for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) app.update(context, 1.0f / 60.0f);
+    constexpr float kStep = 1.0f / 60.0f;
+    for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) {
+      if (script) script->apply(input, frame * kStep, kStep);
+      app.update(context, kStep);
+      ui.update();  // each frame, as in a window, so what the app does next sees the layout
+    }
     ui.update();
     render::Scene scene;
     scene.skyColor = app.background();

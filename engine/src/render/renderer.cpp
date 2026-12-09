@@ -1076,8 +1076,23 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   // the exposure settles at once on the first such frame, then adapts.
   bool settle = atmosphere && !settled_;
   settled_ = atmosphere;
-  Finish::Constants finishing{glm::vec4(atmosphere ? 1.0f : 0.0f, 0.0f, static_cast<float>(recordings_ % 1024), 0.0f),
-                              glm::vec4(0.0f, settle ? 1.0f : 0.0f, frameSeconds_, scene.exposureCompensation)};
+  seconds_ += frameSeconds_;
+  Finish::Constants finishing{glm::vec4(atmosphere ? 1.0f : 0.0f, static_cast<float>(std::fmod(seconds_, 3600.0)),
+                                        static_cast<float>(recordings_ % 1024), scene.sunSize),
+                              glm::vec4(0.0f, settle ? 1.0f : 0.0f, frameSeconds_, scene.exposureCompensation),
+                              glm::vec4(0.0f)};
+  {
+    glm::vec4 clip = viewProjection * glm::vec4(glm::normalize(scene.sunDirection), 0.0f);
+    bool ahead = atmosphere && clip.w > 0.0f;
+    glm::vec2 at = ahead ? glm::vec2(clip.x, clip.y) / clip.w * 0.5f + 0.5f : glm::vec2(0.0f);
+    finishing.sun = glm::vec4(at, glm::degrees(scene.camera.verticalFov), ahead ? 1.0f : 0.0f);
+    // The horizon dips below level as the camera rises, by how far round the Earth it sees.
+    constexpr double kEarthRadius = 6360000.0;
+    double height = std::max(static_cast<double>(scene.camera.position.y), 2.0);
+    double dip = std::acos(kEarthRadius / (kEarthRadius + height));
+    double above = std::asin(std::clamp(static_cast<double>(glm::normalize(scene.sunDirection).y), -1.0, 1.0)) + dip;
+    finishing.horizon = glm::vec4(static_cast<float>(glm::degrees(above)), 0.0f, 0.0f, 0.0f);
+  }
   if (atmosphere) {
     Atmosphere::Settings air{glm::vec4(glm::normalize(scene.sunDirection), 0.0f), glm::vec4(scene.sunColor, 0.0f), finishing.exposure};
     air.settings.x = scene.camera.position.y;

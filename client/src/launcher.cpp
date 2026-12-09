@@ -1,6 +1,7 @@
 #include "launcher.hpp"
 
 #include "build_contents.hpp"
+#include "credits.hpp"
 #include "updates.hpp"
 
 #include <archipelago/core/log.hpp>
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <format>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -36,6 +38,7 @@ body { width: 100%; height: 100%; color: #e8edf2; }
 .kind { font-size: 13dp; font-weight: bold; color: #8fb8e0; margin-top: 14dp; margin-bottom: 6dp; }
 .island { font-size: 20dp; padding: 8dp 12dp; margin-bottom: 4dp; color: #c8d2dc; }
 .island.selected { background-color: #2b5d8f; color: #ffffff; }
+#credits { font-size: 16dp; margin-top: 14dp; }
 #byline { font-size: 13dp; color: #8893a0; margin-top: 4dp; }
 #update { margin-top: 14dp; font-size: 14dp; color: #8893a0; }
 #update.current { color: #9fd8b0; }
@@ -53,6 +56,7 @@ body { width: 100%; height: 100%; color: #e8edf2; }
     <div><div id="title"></div><div id="byline"></div></div>
   </div>
   <div id="islands"></div>
+  <div class="island" id="credits">Credits</div>
   <div id="update"></div>
   <div id="status"></div>
   <div id="hint"></div>
@@ -60,6 +64,99 @@ body { width: 100%; height: 100%; color: #e8edf2; }
 </body>
 </rml>
 )";
+
+// The credits page: a list on the left, and what's chosen in it on the right, each scrolling.
+constexpr const char* kCreditsDocument = R"(
+<rml>
+<head>
+<style>
+body { width: 100%; height: 100%; color: #e8edf2; }
+#page { position: absolute; left: 3%; top: 4%; right: 3%; bottom: 4%; }
+#heading { position: absolute; left: 28dp; top: 24dp; display: flex; flex-direction: row; align-items: center; }
+#logo { width: 72dp; height: 72dp; margin-right: 18dp; flex-shrink: 0; }
+#title { font-size: 34dp; font-weight: bold; color: #ffffff; }
+#byline { font-size: 15dp; color: #c8d2dc; margin-top: 6dp; }
+#list { position: absolute; left: 28dp; top: 116dp; bottom: 60dp; width: 330dp; overflow-y: auto; }
+#detail { position: absolute; left: 392dp; right: 28dp; top: 116dp; bottom: 60dp; overflow-y: auto; }
+.kind { font-size: 13dp; font-weight: bold; color: #8fb8e0; margin-top: 14dp; margin-bottom: 6dp; }
+.kind.first { margin-top: 0; }
+.entry { font-size: 15dp; padding: 5dp 12dp; margin-right: 14dp; margin-bottom: 2dp; color: #c8d2dc; }
+.entry:hover { color: #ffffff; }
+.entry.selected { background-color: #2b5d8f; color: #ffffff; }
+#detail-name { font-size: 26dp; font-weight: bold; color: #ffffff; }
+#detail-body { margin-right: 20dp; padding-bottom: 12dp; }
+.credit { margin-top: 16dp; max-width: 760dp; }
+.by { font-size: 19dp; color: #ffffff; }
+.work { font-size: 13dp; color: #8fb8e0; margin-top: 4dp; }
+.gives { font-size: 15dp; color: #c8d2dc; margin-top: 10dp; }
+.terms { font-size: 12dp; color: #8893a0; margin-top: 6dp; }
+#license { margin-top: 36dp; padding-top: 14dp; border-top: 1dp #26313d; }
+.license-heading { font-size: 12dp; font-weight: bold; color: #8893a0; }
+.license-name { font-size: 12dp; color: #8893a0; margin-top: 2dp; margin-bottom: 12dp; }
+.notice { font-size: 12dp; color: #7d8794; white-space: pre-wrap; }
+#footer { position: absolute; left: 28dp; right: 28dp; bottom: 24dp; display: flex; flex-direction: row; align-items: center; }
+#back { font-size: 14dp; padding: 5dp 12dp; color: #c8d2dc; background-color: #1c2a38; margin-right: 16dp; }
+#back:hover { color: #ffffff; background-color: #2b5d8f; }
+#hint { font-size: 12dp; color: #8893a0; }
+scrollbarvertical { width: 8dp; }
+scrollbarvertical slidertrack { background-color: #141b24; }
+scrollbarvertical sliderbar { background-color: #34506e; min-height: 32dp; }
+scrollbarvertical sliderbar:hover, scrollbarvertical sliderbar:active { background-color: #4f7aa6; }
+scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+</style>
+</head>
+<body>
+<div id="page">
+  <div id="heading">
+    <img id="logo" src="logo"/>
+    <div><div id="title">Credits</div><div id="byline"></div></div>
+  </div>
+  <div id="list"></div>
+  <div id="detail">
+    <div id="detail-name"></div>
+    <div id="detail-body"></div>
+  </div>
+  <div id="footer"><div id="back">‹ Back</div><div id="hint"></div></div>
+</div>
+</body>
+</rml>
+)";
+
+// How far a page up or down scrolls the credits' text, and how fast a stick held all the way does.
+constexpr float kPageDp = 360.0f;
+constexpr float kStickDpPerSecond = 1200.0f;
+
+// The home screen's list holds the islands, by index, then the way to the credits page.
+constexpr std::size_t kCreditsItem = std::numeric_limits<std::size_t>::max();
+
+// Text made safe to put in markup.
+std::string escape(std::string_view text) {
+  std::string out;
+  for (char c : text) {
+    switch (c) {
+      case '&': out += "&amp;"; break;
+      case '<': out += "&lt;"; break;
+      case '>': out += "&gt;"; break;
+      case '"': out += "&quot;"; break;
+      default: out += c;
+    }
+  }
+  return out;
+}
+
+// A license notice as markup, line for line: an empty line holds a no-break space, or the
+// layout would drop it and run paragraphs together.
+std::string noticeMarkup(std::string_view text) {
+  std::string out;
+  for (std::size_t start = 0; start < text.size();) {
+    std::size_t end = std::min(text.find('\n', start), text.size());
+    std::string_view line = text.substr(start, end - start);
+    out += line.empty() ? "&#160;" : escape(line);
+    out += '\n';
+    start = end + 1;
+  }
+  return out;
+}
 
 // How long to stay visible waiting for a started island's window to take the front.
 constexpr float kHideAfterSeconds = 5.0f;
@@ -73,6 +170,10 @@ class Launcher final : public App {
     select_ = input.addButton("select", {Key::Enter, Key::Space, ControllerButton::South});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
     update_ = input.addButton("update", {Key::U, ControllerButton::North});
+    back_ = input.addButton("back", {Key::Backspace, ControllerButton::East});
+    pageUp_ = input.addButton("page-up", {Key::PageUp, ControllerButton::LeftShoulder});
+    pageDown_ = input.addButton("page-down", {Key::PageDown, ControllerButton::RightShoulder});
+    scroll_ = input.addAxis2D("scroll", {Stick{ControllerStick::Right, kStickDpPerSecond}});
 
     context.ui().addImage("logo", {build::window_icon, build::window_icon_size});
     document_ = &context.ui().load(kDocument);
@@ -92,7 +193,9 @@ class Launcher final : public App {
       }
     }
     document_->setMarkup("islands", islands);
+    order_.push_back(kCreditsItem);
     select(order_.front());
+    startCredits(context);
 
     for (std::size_t i = 0; i < build::islands().size(); ++i) {
       if (build::islands()[i].info.slug == gSettings.launchAtStart) {
@@ -137,6 +240,10 @@ class Launcher final : public App {
     }
 
     Input& input = context.input();
+    if (onCredits_) {
+      updateCredits(input);
+      return;
+    }
     if (input.pressed(quit_)) context.quit();
     std::vector<std::string> clicks = document_->takeClicks();
     if (showUpdate(input) && (input.pressed(update_) || std::ranges::find(clicks, "update") != clicks.end())) {
@@ -149,16 +256,24 @@ class Launcher final : public App {
     if (input.pressed(up_)) select(order_[(place + order_.size() - 1) % order_.size()]);
     if (input.pressed(down_)) select(order_[(place + 1) % order_.size()]);
     for (const std::string& id : document_->takeHovers()) {
-      if (auto index = islandIndex(id)) select(*index);
+      if (auto index = itemIndex(id)) select(*index);
     }
     std::optional<std::size_t> clicked;
     for (const std::string& id : clicks) {
-      if (auto index = islandIndex(id)) clicked = index;
+      if (auto index = itemIndex(id)) clicked = index;
     }
     if (clicked) select(*clicked);
-    if (input.pressed(select_) || clicked) launch(context, selected_);
-    document_->setText("hint", input.lastDevice() == Device::Controller ? "D-pad: choose · A: play · Back: quit"
-                                                                         : "↑↓ or mouse: choose · Enter or click: play · Esc: quit");
+    if (input.pressed(select_) || clicked) {
+      if (selected_ == kCreditsItem) {
+        showCredits(true);
+      } else {
+        launch(context, selected_);
+      }
+    }
+    const char* action = selected_ == kCreditsItem ? "open" : "play";
+    document_->setText("hint", input.lastDevice() == Device::Controller
+                                   ? std::format("D-pad: choose · A: {} · Back: quit", action)
+                                   : std::format("↑↓ or mouse: choose · Enter or click: {} · Esc: quit", action));
   }
 
  private:
@@ -207,17 +322,105 @@ class Launcher final : public App {
     return state == Updates::State::Ready;
   }
 
+  // Fills in the credits page, hidden until it's opened.
+  void startCredits(AppContext& context) {
+    entries_ = credits::load(build::islands());
+    credits_ = &context.ui().load(kCreditsDocument);
+    credits_->hide();
+    credits_->setText("byline", std::format("Thank you to the people whose work {} is built on.", build::name()));
+    std::string list;
+    std::string_view group;
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+      if (entries_[i].group != group) {
+        group = entries_[i].group;
+        list += std::format("<div class=\"kind{}\">{}</div>", i == 0 ? " first" : "", escape(group));
+      }
+      list += std::format("<div class=\"entry\" id=\"credit-{}\">{}</div>", i, escape(entries_[i].name));
+    }
+    credits_->setMarkup("list", list);
+    chooseCredit(0);
+  }
+
+  void showCredits(bool show) {
+    onCredits_ = show;
+    if (show) {
+      document_->hide();
+      credits_->show();
+    } else {
+      credits_->hide();
+      document_->show();
+    }
+    credits_->takeClicks();
+    document_->takeClicks();
+    document_->takeHovers();
+  }
+
+  void updateCredits(const Input& input) {
+    std::vector<std::string> clicks = credits_->takeClicks();
+    credits_->takeHovers();
+    if (input.pressed(quit_) || input.pressed(back_) || std::ranges::find(clicks, "back") != clicks.end()) {
+      showCredits(false);
+      return;
+    }
+    if (input.pressed(up_)) chooseCredit((credit_ + entries_.size() - 1) % entries_.size());
+    if (input.pressed(down_)) chooseCredit((credit_ + 1) % entries_.size());
+    for (const std::string& id : clicks) {
+      if (auto index = indexAfter(id, "credit-", entries_.size())) chooseCredit(*index);
+    }
+    float scroll = -input.value(scroll_).y;
+    if (input.pressed(pageUp_)) scroll -= kPageDp;
+    if (input.pressed(pageDown_)) scroll += kPageDp;
+    if (scroll != 0.0f) credits_->scroll("detail", scroll);
+    credits_->setText("hint", input.lastDevice() == Device::Controller
+                                  ? "D-pad: choose · Right stick, LB, RB: scroll · B: back"
+                                  : "↑↓ or click: choose · Wheel, PgUp, PgDn: scroll · Esc: back");
+  }
+
+  // Shows the entry at this index on the right, from its top.
+  void chooseCredit(std::size_t index) {
+    credits_->setClass(std::format("credit-{}", credit_), "selected", false);
+    credit_ = index;
+    credits_->setClass(std::format("credit-{}", credit_), "selected", true);
+    credits_->scrollIntoView(std::format("credit-{}", credit_));
+    const credits::Entry& entry = entries_[credit_];
+    credits_->setText("detail-name", entry.name);
+    std::string body;
+    for (const credits::Credit& credit : entry.credits) {
+      body += std::format("<div class=\"credit\"><div class=\"by\">{}</div>", escape(credit.by));
+      for (const std::string& work : credit.work) body += std::format("<div class=\"work\">{}</div>", escape(work));
+      body += std::format("<div class=\"gives\">{}</div>", escape(credit.gives));
+      if (!credit.terms.empty()) body += std::format("<div class=\"terms\">{}</div>", escape(credit.terms));
+      body += "</div>";
+    }
+    if (!entry.notice.empty()) {
+      // The license's name, unless its notice opens with it.
+      std::string name = entry.notice.starts_with(entry.license) ? "" : escape(entry.license);
+      body += std::format("<div id=\"license\"><div class=\"license-heading\">License</div><div class=\"license-name\">{}</div>"
+                          "<div class=\"notice\">{}</div></div>",
+                          name, noticeMarkup(entry.notice));
+    }
+    credits_->setMarkup("detail-body", body);
+    credits_->scroll("detail", -1e6f);  // back to the top
+  }
+
   static std::string name(std::size_t index) { return std::string(build::islands()[index].info.name); }
 
-  // "island-3" -> 3; anything else, or a number out of range, -> nothing.
-  static std::optional<std::size_t> islandIndex(std::string_view id) {
-    constexpr std::string_view prefix = "island-";
+  // "island-3" -> 3 and "credits" -> kCreditsItem; anything else, or an island out of range, -> nothing.
+  static std::optional<std::size_t> itemIndex(std::string_view id) {
+    if (id == "credits") return kCreditsItem;
+    return indexAfter(id, "island-", build::islands().size());
+  }
+
+  // The number after the prefix, below `count`: "credit-3" -> 3. Anything else -> nothing.
+  static std::optional<std::size_t> indexAfter(std::string_view id, std::string_view prefix, std::size_t count) {
     if (!id.starts_with(prefix)) return std::nullopt;
     std::size_t index = 0;
     auto [end, error] = std::from_chars(id.data() + prefix.size(), id.data() + id.size(), index);
-    if (error != std::errc() || end != id.data() + id.size() || index >= build::islands().size()) return std::nullopt;
+    if (error != std::errc() || end != id.data() + id.size() || index >= count) return std::nullopt;
     return index;
   }
+
+  static std::string itemId(std::size_t index) { return index == kCreditsItem ? "credits" : std::format("island-{}", index); }
 
   // The first line of a build's output that reports an error.
   static std::string firstError(const std::string& output) {
@@ -235,9 +438,9 @@ class Launcher final : public App {
   }
 
   void select(std::size_t index) {
-    document_->setClass(std::format("island-{}", selected_), "selected", false);
+    document_->setClass(itemId(selected_), "selected", false);
     selected_ = index;
-    document_->setClass(std::format("island-{}", selected_), "selected", true);
+    document_->setClass(itemId(selected_), "selected", true);
   }
 
   void status(const std::string& text, bool error) {
@@ -293,9 +496,14 @@ class Launcher final : public App {
   }
 
   ui::Document* document_ = nullptr;
-  ButtonAction up_{}, down_{}, select_{}, quit_{}, update_{};
+  ui::Document* credits_ = nullptr;
+  ButtonAction up_{}, down_{}, select_{}, quit_{}, update_{}, back_{}, pageUp_{}, pageDown_{};
+  Axis2DAction scroll_{};
+  std::vector<credits::Entry> entries_;
+  std::size_t credit_ = 0;  // the entry shown on the credits page
+  bool onCredits_ = false;
   std::unique_ptr<Updates> updates_;
-  std::vector<std::size_t> order_;  // the islands' indices, in the order shown
+  std::vector<std::size_t> order_;  // the home screen's items in the order shown: islands' indices, then kCreditsItem
   std::size_t selected_ = 0;
   std::size_t running_ = 0;
   std::size_t buildingIndex_ = 0;

@@ -180,6 +180,7 @@ class Renderer {
   std::unique_ptr<Finish> finish_;
   std::unique_ptr<WaterRenderer> water_;
   float frameSeconds_ = 1.0f / 60.0f;
+  double seconds_ = 0.0;  // since the renderer began, by the frames' own lengths
   bool settled_ = false;  // whether the exposure has settled on an atmosphere since the last frame without one
 
   VkDescriptorSetLayout frameLayout_ = VK_NULL_HANDLE;

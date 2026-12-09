@@ -1,0 +1,229 @@
+# The people whose work the app is built on, for the launcher's credits page (see
+# client/CLAUDE.md): the ideas the engine follows, the font, and the libraries linked in. Each
+# says who made it (`by`) and what it gives The Archipelago (`gives`); an idea also names the
+# `work` it comes from. Where a license asks for its notice to ship with the app,
+# `license` names it and `notice` is its file: one in notices/, or the font's engine/fonts/OFL.txt.
+
+[[idea]]
+name = "The sky"
+by = "Sébastien Hillaire"
+work = ["\"A Scalable and Production Ready Sky and Atmosphere Rendering Technique\" (2020)",
+        "and its sample code, github.com/sebh/UnrealEngineSkyAtmosphere"]
+gives = "The sky over Skerry and Sky Lab: its color at every hour, the haze, and the light that reaches the ground, worked out from Earth's air every frame. The light scattered more than once follows his sample code, and the air's makeup starts from his values."
+license = "MIT License, for the sample code"
+notice = "unreal-engine-sky-atmosphere.txt"
+
+[[idea]]
+name = "Light through the air"
+by = "Eric Bruneton and Fabrice Neyret"
+work = ["\"Precomputed Atmospheric Scattering\" (2008)",
+        "and Eric Bruneton's implementation, github.com/ebruneton/precomputed_atmospheric_scattering"]
+gives = "The layout of the table that says how much sunlight gets through the air from any height and angle, which the sky reads for every pixel."
+license = "BSD 3-Clause License, for the implementation"
+notice = "precomputed-atmospheric-scattering.txt"
+
+[[idea]]
+name = "Haze"
+by = "William M. Cornette and Joseph G. Shanks"
+work = ["\"Physically reasonable analytic expression for the single-scattering phase function\" (1992)"]
+gives = "How haze scatters sunlight, mostly onward, which gives the sun its bright glow."
+
+[[idea]]
+name = "Light on surfaces"
+by = "Bruce Walter, Stephen R. Marschner, Hongsong Li and Kenneth E. Torrance; Bruce G. Smith; Eric Heitz; Christophe Schlick"
+work = ["\"Microfacet Models for Refraction through Rough Surfaces\" (2007), which brought GGX",
+        "\"Geometrical Shadowing of a Random Rough Surface\" (1967)",
+        "\"Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs\" (2014)",
+        "\"An Inexpensive BRDF Model for Physically-based Rendering\" (1994)"]
+gives = "How light shines off rock and water: how widely a surface spreads its highlights (GGX), how its tiny facets shadow each other (Smith's shadowing, in Heitz's height-correlated form), and how reflections grow at a glancing angle (Schlick's Fresnel). The sun's glint on Skerry's waves is all of them at once."
+
+[[idea]]
+name = "Materials"
+by = "The Khronos Group; Bui Tuong Phong"
+work = ["glTF 2.0's metallic-roughness materials",
+        "\"Illumination for Computer Generated Pictures\" (1975)"]
+gives = "How every material is described: a color, a normal map, occlusion, roughness and metalness, as glTF sets out. FBX files such as Motion's describe their shine in Phong's terms, which the engine turns into roughness."
+
+[[idea]]
+name = "Waves"
+by = "Franz Josef Gerstner"
+work = ["\"Theorie der Wellen\" (1802)"]
+gives = "Skerry's waves: the sea's swell is a sum of Gerstner waves, their crests sharpening as the water turns in circles."
+
+[[idea]]
+name = "Hex tiling"
+by = "Morten S. Mikkelsen, after Eric Heitz and Fabrice Neyret"
+work = ["\"Practical Real-Time Hex-Tiling\" (2022)",
+        "and his demo, github.com/mmikk/hextile-demo",
+        "after \"High-Performance By-Example Noise using a Histogram-Preserving Blending Operator\" (2018)"]
+gives = "How one small picture covers a whole shore with no grid of repeats: Skerry's rock and gravel are laid in shifted, slightly turned hexagons, blended toward whichever shows the stronger detail."
+license = "MIT License, for the demo"
+notice = "hextile-demo.txt"
+
+[[idea]]
+name = "Tone mapping"
+by = "The Khronos Group"
+work = ["PBR Neutral, github.com/KhronosGroup/ToneMapping"]
+gives = "How light brighter than a screen can show is fitted to it: colors stay true up to near full brightness, so Skerry's sunsets stay orange rather than washing out to white."
+license = "Apache License 2.0, for the reference code"
+notice = "apache-2.0.txt"
+
+[[idea]]
+name = "The sun and stars"
+by = "The U.S. Naval Observatory; Jean Meeus"
+work = ["\"Computing Approximate Solar Coordinates\", after The Astronomical Almanac",
+        "\"Astronomical Algorithms\" (1991)"]
+gives = "Where the sun is for Skerry's place and date, minute by minute, from the Naval Observatory's formulas, and how far the stars have turned overhead, from Meeus' sidereal time."
+
+[[idea]]
+name = "The stats overlay"
+by = "Ricardo Cabello (mrdoob)"
+work = ["stats.js, three.js's stats panel"]
+gives = "The look of the stats overlay every island has: frames per second and milliseconds as small live graphs."
+
+[[font]]
+name = "JetBrains Mono"
+by = "Philipp Nurullin, Konstantin Bulenkov and JetBrains"
+gives = "Every letter in the app, this page included."
+license = "SIL Open Font License 1.1"
+notice = "OFL.txt"
+
+[[library]]
+name = "SDL"
+by = "Sam Lantinga and SDL's contributors"
+gives = "The window, and every key, mouse and controller, the same on Windows and Linux."
+license = "zlib License; HIDAPI and yuv2rgb within it, BSD"
+notice = "sdl.txt"
+
+[[library]]
+name = "volk"
+by = "Arseny Kapoulkine"
+gives = "Finds Vulkan on the machine and loads it, so the engine speaks to the GPU directly."
+license = "MIT License"
+notice = "volk.txt"
+
+[[library]]
+name = "Vulkan-Headers"
+by = "The Khronos Group"
+gives = "The definitions of Vulkan, the language the engine draws everything in."
+license = "MIT License"
+notice = "vulkan-headers.txt"
+
+[[library]]
+name = "Vulkan Memory Allocator"
+by = "Adam Sawicki and AMD's GPUOpen team"
+gives = "Finds room in the GPU's memory for every mesh, picture and buffer."
+license = "MIT License"
+notice = "vulkan-memory-allocator.txt"
+
+[[library]]
+name = "Jolt Physics"
+by = "Jorrit Rouwe"
+gives = "All the physics: Sandbox's tumbling boxes, the 1,600 falling dominoes, and every piece of the breaking asteroid."
+license = "MIT License"
+notice = "jolt.txt"
+
+[[library]]
+name = "GLM"
+by = "Christophe Riccio"
+gives = "The vectors and matrices behind every position, turn and camera."
+license = "MIT License"
+notice = "glm.txt"
+
+[[library]]
+name = "RmlUi"
+by = "Michael R. P. Ragazzon and the RmlUi team, carrying on CodePoint's libRocket"
+gives = "Every screen and menu, this page included, written like a web page."
+license = "MIT License"
+notice = "rmlui.txt"
+
+[[library]]
+name = "robin-hood-hashing"
+by = "Martin Ankerl"
+gives = "Fast lookup tables, deep inside RmlUi."
+license = "MIT License"
+notice = "robin-hood-hashing.txt"
+
+[[library]]
+name = "itlib"
+by = "Borislav Stanimirov"
+gives = "Small, quick containers inside RmlUi."
+license = "MIT License"
+notice = "itlib.txt"
+
+[[library]]
+name = "FreeType"
+by = "David Turner, Robert Wilhelm and Werner Lemberg"
+gives = "Turns JetBrains Mono's outlines into the crisp letters on every screen."
+license = "FreeType License"
+notice = "freetype.txt"
+
+[[library]]
+name = "libpng"
+by = "Cosmin Truta and the PNG Reference Library Authors, after Guy Eric Schalnat, Andreas Dilger and Glenn Randers-Pehrson"
+gives = "Comes with FreeType, which reads it for fonts whose letters are pictures."
+license = "PNG Reference Library License 2"
+notice = "libpng.txt"
+
+[[library]]
+name = "Brotli"
+by = "Jyrki Alakuijala, Zoltán Szabadka and the Brotli Authors at Google"
+gives = "Comes with FreeType, which uses it to unpack compressed web fonts."
+license = "MIT License"
+notice = "brotli.txt"
+
+[[library]]
+name = "bzip2"
+by = "Julian Seward"
+gives = "Comes with FreeType, for fonts packed with bzip2."
+license = "bzip2 License (BSD-style)"
+notice = "bzip2.txt"
+
+[[library]]
+name = "zlib"
+by = "Jean-loup Gailly and Mark Adler"
+gives = "Lets curl and FreeType unpack compressed data."
+license = "zlib License"
+notice = "zlib.txt"
+
+[[library]]
+name = "stb"
+by = "Sean Barrett"
+gives = "Reads the islands' pictures, such as Skerry's rock, and writes the PNGs of headless renders."
+license = "MIT License"
+notice = "stb.txt"
+
+[[library]]
+name = "ufbx"
+by = "Samuli Raivio"
+gives = "Reads Motion's character and animations straight from Mixamo's FBX files."
+license = "MIT License"
+notice = "ufbx.txt"
+
+[[library]]
+name = "toml++"
+by = "Mark Gillard"
+gives = "Reads every island's tuning, its list of downloads, and the credits on this page."
+license = "MIT License"
+notice = "tomlplusplus.txt"
+
+[[library]]
+name = "curl"
+by = "Daniel Stenberg and curl's contributors"
+gives = "Downloads each island's big files the first time it opens."
+license = "curl License"
+notice = "curl.txt"
+
+[[library]]
+name = "PicoSHA2"
+by = "okdshin"
+gives = "Checks every downloaded file against its fingerprint before it's kept."
+license = "MIT License"
+notice = "picosha2.txt"
+
+[[library]]
+name = "Velopack"
+by = "Caelan Sayler and Velopack's contributors"
+gives = "Installs the app, and updates it in one click, so no one ever has to be sent a new copy."
+license = "MIT License"
+notice = "velopack.txt"

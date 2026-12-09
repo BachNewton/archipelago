@@ -87,8 +87,8 @@ endfunction()
 
 # Declares an island: islands/<slug>/ builds archipelago_island_<slug>, which uses the engine and
 # the kits it names with archipelago_use_kits.
-# Its tuning.toml and downloads.toml, if it has them, are embedded, and its folder is known to
-# development builds so the running island can watch it and find its downloads/ folder.
+# Its tuning.toml, downloads.toml and credits.toml, if it has them, are embedded, and its folder is
+# known to development builds so the running island can watch it and find its downloads/ folder.
 function(archipelago_add_island slug)
   set(target archipelago_island_${slug})
   add_library(${target} STATIC ${ARGN})
@@ -97,25 +97,18 @@ function(archipelago_add_island slug)
   archipelago_warnings(${target})
   set_property(DIRECTORY PROPERTY ARCHIPELAGO_TARGET ${target})
 
-  set(tuning "${CMAKE_CURRENT_SOURCE_DIR}/tuning.toml")
   set(files_source "${CMAKE_CURRENT_BINARY_DIR}/generated/island_files.cpp")
-  if(EXISTS "${tuning}")
-    archipelago_embed_file(${target} "${tuning}" archipelago::island_files ${slug}_tuning)
-    set(tuning_text "std::string_view(reinterpret_cast<const char*>(${slug}_tuning), ${slug}_tuning_size)")
-    set(tuning_declaration "extern const unsigned char ${slug}_tuning[];\nextern const std::size_t ${slug}_tuning_size;\n")
-  else()
-    set(tuning_text "std::string_view()")
-    set(tuning_declaration "")
-  endif()
-  set(downloads "${CMAKE_CURRENT_SOURCE_DIR}/downloads.toml")
-  if(EXISTS "${downloads}")
-    archipelago_embed_file(${target} "${downloads}" archipelago::island_files ${slug}_downloads)
-    set(downloads_text "std::string_view(reinterpret_cast<const char*>(${slug}_downloads), ${slug}_downloads_size)")
-    set(downloads_declaration "extern const unsigned char ${slug}_downloads[];\nextern const std::size_t ${slug}_downloads_size;\n")
-  else()
-    set(downloads_text "std::string_view()")
-    set(downloads_declaration "")
-  endif()
+  set(declarations "")
+  foreach(name tuning downloads credits)
+    set(file "${CMAKE_CURRENT_SOURCE_DIR}/${name}.toml")
+    if(EXISTS "${file}")
+      archipelago_embed_file(${target} "${file}" archipelago::island_files ${slug}_${name})
+      set(${name}_text "std::string_view(reinterpret_cast<const char*>(${slug}_${name}), ${slug}_${name}_size)")
+      string(APPEND declarations "extern const unsigned char ${slug}_${name}[];\nextern const std::size_t ${slug}_${name}_size;\n")
+    else()
+      set(${name}_text "std::string_view()")
+    endif()
+  endforeach()
   if(ARCHIPELAGO_DEV)
     set(folder "${CMAKE_CURRENT_SOURCE_DIR}")
   else()
@@ -129,8 +122,8 @@ function(archipelago_add_island slug)
 #include <string_view>
 
 namespace archipelago::island_files {
-@tuning_declaration@@downloads_declaration@
-IslandFiles @slug@() { return {"@folder@", @tuning_text@, @downloads_text@}; }
+@declarations@
+IslandFiles @slug@() { return {"@folder@", @tuning_text@, @downloads_text@, @credits_text@}; }
 }  // namespace archipelago::island_files
 ]] @ONLY)
   target_sources(${target} PRIVATE "${files_source}")

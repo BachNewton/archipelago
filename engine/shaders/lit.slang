@@ -453,7 +453,7 @@ float3 lightSurface(VertexOutput input, Surfacing s, float3 base, float3 surface
     // The sky in the surface: its reflection, the ground's where it turns down, blurring toward the
     // sky's average light as the surface roughens.
     float3 reflected = reflect(-toCamera, normal);
-    float3 sharp = air ? skyView.SampleLevel(skyViewUv(normalize(float3(reflected.x, max(reflected.y, 0.01), reflected.z))), 0.0).rgb
+    float3 sharp = air ? skyLight(skyView, normalize(float3(reflected.x, max(reflected.y, 0.01), reflected.z)))
                        : frame.skyColor.rgb;
     sharp = lerp(below / kPi, sharp, smoothstep(-0.1, 0.05, reflected.y));
     float3 surroundings = lerp(sharp, lerp(below, above, 0.5 + 0.5 * normal.y) / kPi, s.roughness);
@@ -497,7 +497,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     // tends toward the sky's color beyond it.
     Medium medium = mediumAt(max(frame.cameraPosition.y, 0.0) * 0.001);
     float3 through = exp(-medium.extinction * distance * 0.001);
-    float3 glow = skyView.SampleLevel(skyViewUv(-toCamera), 0.0).rgb;
+    float3 glow = skyLight(skyView, -toCamera);
     color = color * through + glow * (1.0 - through);
     return float4(min(color * lighting[0].exposure.x, 60000.0), coverage);
 }

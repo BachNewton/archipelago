@@ -194,6 +194,9 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     if (statsOverlay) statsOverlay->update(1.0f / 60.0f, monitor ? monitor->latest() : std::nullopt, std::nullopt, gpu.name(), true);
     debugMenu->update({}, 0.0f);
     ui.update();
+    // A first frame for the exposure to settle on, so the pictured one is drawn at it, as in play.
+    ++frameNumber;
+    renderer.drawAndWait(scene, drawUi);
     ++frameNumber;
     render::Pixels pixels = renderer.capture(scene, drawUi);
     render::writePng(options.output, pixels);

@@ -152,7 +152,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 reflected = reflect(-toCamera, normal);
     reflected.y = max(reflected.y, 0.01);
     reflected = normalize(reflected);
-    float3 sky = air ? skyView.SampleLevel(skyViewUv(reflected), 0.0).rgb : frame.skyColor.rgb;
+    float3 sky = air ? skyLight(skyView, reflected) : frame.skyColor.rgb;
     float reflectance = fresnel(dot(normal, toCamera));
     float3 color = sky * reflectance;
     color += glint(normal, toCamera, toSun, roughness, sun * shade);
@@ -187,7 +187,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     if (air) {
         Medium medium = mediumAt(max(frame.cameraPosition.y, 0.0) * 0.001);
         float3 thinning = exp(-medium.extinction * distance * 0.001);
-        float3 glow = skyView.SampleLevel(skyViewUv(-toCamera), 0.0).rgb;
+        float3 glow = skyLight(skyView, -toCamera);
         color = color * thinning + glow * (1.0 - thinning);
         through *= thinning;
     }

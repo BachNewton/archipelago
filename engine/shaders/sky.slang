@@ -68,7 +68,7 @@ static const float kStarLux = 4e-6;
 
 // The sky through the air, in candela per square meter, exposed for the frame.
 float3 atmosphereSky(float3 direction) {
-    float3 color = skyView.SampleLevel(skyViewUv(direction), 0.0).rgb;
+    float3 color = skyLight(skyView, direction);
     float r = cameraRadius(frame.cameraPosition.y);
     float3 through = transmittanceToward(transmittance, r, direction.y);
     float pixel = stars.settings.y;

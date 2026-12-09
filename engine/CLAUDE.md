@@ -42,7 +42,12 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
   Neutral, which keeps colors true up to near full brightness: the owner chose it over AgX and
   ACES for Skerry's sunsets. Dark scenes are seen as by night vision, colors fading to a cool grey, except where
   the light is bright enough to see in color, as a dawn glow is. A night has a few times the
-  real sky's own glow, so it still shows the land against the horizon.
+  real sky's own glow, so it still shows the land against the horizon. The sun has glare, as an
+  eye sees it (no camera effects such as lens flare): a soft veil that hides its disc, at a share
+  of Stiles and Holladay's measured glare so it fades as the air dims the sun, with the fine
+  needles of a relaxed eye's lens (Ritschel's "Temporal Glare": patterns worked out at startup
+  from a model of the pupil and lens, drifting as the eye does), faint by day and strong in the
+  dark.
 - Water (`Scene::water`): a level surface to the horizon, on rings of mesh that follow the
   camera, finest near it, raised into Gerstner waves the wind sets; finer ripples only shade
   it, and fade into roughness as they shrink below a pixel, so far water spreads glints wide

@@ -14,6 +14,24 @@ The app: the launcher, and the entry point that runs an island on its own.
   islands: quiet while checking, up to date, offline or unable to check, or in a copy that doesn't
   update, and bright for a new version downloading or ready. With no connection it tries again every half minute; any other
   failure, such as GitHub refusing for being asked too often, it leaves alone.
+- The launcher's last item opens the credits page, a thank-you to the people whose work the app
+  is built on: the art in the build's islands, the ideas the engine follows, the font, and the
+  libraries linked in. The owner wants it to be courtesy, not compliance: each entry leads with
+  who made it and what it gives The Archipelago, in plain words and all true, with no thank-you
+  lines (the owner found them read as written by AI); the license notice comes after, set apart
+  and quieter, only where a license asks for it to ship with the app. A list on the left chooses what the right shows; both scroll, by
+  mouse wheel, PgUp and PgDn, or a controller's right stick and shoulder buttons. Each island
+  credits its own artists in its `credits.toml` (see `islands/CLAUDE.md`), so the page shows only
+  the build's islands. The ideas, font and libraries are in `credits/credits.toml`, their notices
+  in `credits/notices/` (the font's is `engine/fonts/OFL.txt`), all built into the app. An idea is
+  credited wherever the code follows it; one whose sample code the engine follows ships that
+  code's notice too. A library's notice is its vcpkg port's copyright file
+  (`share/<port>/copyright` in the build's `vcpkg_installed`), less any part for files that don't
+  end up in the app; adding a library to the app, directly or as another's dependency, adds it
+  here too. Host-only tools, such as the shader compiler and the validation layer, don't ship and
+  aren't listed. The list is what the Windows build links; Linux's isn't checked yet (curl there
+  brings OpenSSL). A build of one island opens it directly, with no launcher, so it has no way to
+  the page yet.
 - Islands' downloads are cached in the player's local app data (`%LOCALAPPDATA%\<studio>\<build
   name>\cargo` on Windows, `~/.cache/<build name>/cargo` on Linux), not the roaming profile:
   anything there can be downloaded again.

@@ -15,6 +15,7 @@ add_library(archipelago_engine STATIC
   src/physics/world.cpp
   src/render/atmosphere.cpp
   src/render/finish.cpp
+  src/render/glare.cpp
   src/render/gpu.cpp
   src/render/png.cpp
   src/render/presenter.cpp

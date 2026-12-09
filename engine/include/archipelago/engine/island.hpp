@@ -70,6 +70,7 @@ struct IslandFiles {
   std::string_view folder;  // islands/<slug> in development builds, to watch; empty in released ones
   std::string_view tuning;     // the tuning.toml it was built with
   std::string_view downloads;  // the downloads.toml it was built with: the files it downloads
+  std::string_view credits;    // the credits.toml it was built with: where its art comes from
 };
 
 // An island as a build lists it: what it's called, how to start it, and its files.

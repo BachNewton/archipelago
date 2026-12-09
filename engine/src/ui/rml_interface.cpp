@@ -67,6 +67,20 @@ class RmlDocument final : public Document, public Rml::EventListener {
     if (Rml::Element* element = document_->GetElementById(std::string(id))) element->SetClass(std::string(className), on);
   }
 
+  void scroll(std::string_view id, float dp) override {
+    Rml::Element* element = document_->GetElementById(std::string(id));
+    if (!element) return;
+    float pixels = dp * document_->GetContext()->GetDensityIndependentPixelRatio();
+    element->SetScrollTop(element->GetScrollTop() + pixels);
+  }
+
+  void scrollIntoView(std::string_view id) override {
+    if (Rml::Element* element = document_->GetElementById(std::string(id))) {
+      element->ScrollIntoView(Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
+                                                         Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest));
+    }
+  }
+
   std::vector<std::string> takeClicks() override { return std::exchange(clicks_, {}); }
   std::vector<std::string> takeHovers() override { return std::exchange(hovers_, {}); }
   std::vector<std::string> takeChanges() override { return std::exchange(changes_, {}); }

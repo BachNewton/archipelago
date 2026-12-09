@@ -9,8 +9,10 @@ static const float kTopRadius = 6460.0;
 // forward (Mie); ozone, high up, takes some red and green. Each thins out with height.
 static const float3 kRayleighScattering = float3(5.802, 13.558, 33.1) * 1e-3;  // per km at the ground
 static const float kRayleighHeight = 8.0;
-// A summer day's haze over the Gulf, about two and a half times Hillaire's clear air: a paler sky
-// overhead and a hazy band at the horizon.
+// Haze two and a half times Hillaire's clear air: it dims sunlight passing straight up by about
+// 1%, giving a paler band at the horizon and a glow over where the sun sets. Real summer air over
+// the Gulf is hazier, at 8-15%; the owner chose this over realism, comparing it side by side with
+// 5% and with none, as the more beautiful sky: deeper blues and colors kept apart.
 static const float kMieScattering = 3.996e-3 * 2.5;
 static const float kMieExtinction = 4.440e-3 * 2.5;
 static const float kMieHeight = 1.2;
@@ -117,6 +119,15 @@ float2 skyViewUv(float3 direction) {
     float azimuth = atan2(direction.z, direction.x);
     float v = 0.5 + 0.5 * sign(latitude) * sqrt(abs(latitude) / (kPi * 0.5));
     return float2(azimuth / (2.0 * kPi) + 0.5, v);
+}
+
+// The sky-view picture holds light at this share of its real brightness, in candela per square
+// meter: beside the sun, haze glows at millions, far past the most its half-precision numbers hold.
+static const float kSkyViewScale = 1.0 / 1024.0;
+
+// The sky's light from a direction, from the sky-view picture.
+float3 skyLight(Sampler2D skyView, float3 direction) {
+    return skyView.SampleLevel(skyViewUv(direction), 0.0).rgb / kSkyViewScale;
 }
 
 float3 skyViewDirection(float2 uv) {

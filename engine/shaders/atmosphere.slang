@@ -29,7 +29,7 @@ void transmittanceMain(uint3 id: SV_DispatchThreadID) {
     float3 origin = float3(0.0, r, 0.0);
     float3 direction = float3(sqrt(1.0 - mu * mu), mu, 0.0);
     float distance = max(raySphere(origin, direction, kTopRadius), 0.0);
-    const int steps = 40;
+    const int steps = 128;
     float step = distance / steps;
     float3 depth = 0.0;
     for (int i = 0; i < steps; ++i) {
@@ -100,15 +100,15 @@ float3 multipleAt(float r, float sunCosine) {
     return multiple.SampleLevel(uv, 0.0).rgb;
 }
 
-// How much of a light reaches a point in the air, with the Earth's shadow edge softened over a
-// few kilometers, as the sun's disc and the air's bending of its light soften it: a hard edge would
-// show as blotches between neighboring directions of the sky, each lit or not by chance.
+// How much of a light reaches a point in the air: none once the Earth is in the way, with the
+// edge of its shadow softened over about the sun's own width either side of the point's horizon,
+// as the sun's disc and the air's bending of its light soften it. A hard edge would show as
+// blotches between neighboring directions of the sky, each lit or not by chance.
 float3 lightReaching(float r, float mu) {
-    float closest = mu < 0.0 ? r * sqrt(max(1.0 - mu * mu, 0.0)) : r;
-    float lit = smoothstep(kGroundRadius - 4.0, kGroundRadius + 12.0, closest);
+    float horizon = -sqrt(max(1.0 - (kGroundRadius / r) * (kGroundRadius / r), 0.0));
+    float lit = smoothstep(horizon - 0.005, horizon + 0.005, mu);
     if (lit <= 0.0) return 0.0;
-    float grazing = -sqrt(max(1.0 - (kGroundRadius / r) * (kGroundRadius / r), 0.0));
-    return transmittance.SampleLevel(transmittanceUv(r, max(mu, grazing + 1e-4)), 0.0).rgb * lit;
+    return transmittance.SampleLevel(transmittanceUv(r, max(mu, horizon + 0.005)), 0.0).rgb * lit;
 }
 
 // The sky-view picture: the light arriving at the camera from every direction, scattered toward
@@ -157,7 +157,7 @@ void skyViewMain(uint3 id: SV_DispatchThreadID) {
         radiance += throughput * scattered * (1.0 - stepThrough) / max(medium.extinction, 1e-6);
         throughput *= stepThrough;
     }
-    skyViewRough[id.xy] = float4(radiance, 1.0);
+    skyViewRough[id.xy] = float4(radiance * kSkyViewScale, 1.0);
 }
 
 // The sky-view picture, smoothed: each point a blend of the 5 by 5 around it, which takes out the
@@ -190,7 +190,9 @@ void skyViewSmoothMain(uint3 id: SV_DispatchThreadID) {
 float3 throughAir(float3 color, float3 toward, float r) {
     float horizon = -sqrt(max(1.0 - (kGroundRadius / r) * (kGroundRadius / r), 0.0));
     float setting = smoothstep(horizon - 0.005, horizon + 0.005, toward.y);
-    return color * transmittance.SampleLevel(transmittanceUv(r, max(toward.y, horizon + 1e-4)), 0.0).rgb * setting;
+    // Read no lower than where it starts to set: the table is unreliable right at the horizon,
+    // where a sight line only skims the ground.
+    return color * transmittance.SampleLevel(transmittanceUv(r, max(toward.y, horizon + 0.005)), 0.0).rgb * setting;
 }
 
 groupshared float3 skyShares[64];
@@ -210,7 +212,7 @@ void skyLightMain(uint index: SV_GroupIndex) {
         float latitude = (float(cell / 16) + 0.5) * latitudeStep;
         float azimuth = (float(cell % 16) + 0.5) * azimuthStep;
         float3 direction = float3(cos(latitude) * cos(azimuth), sin(latitude), cos(latitude) * sin(azimuth));
-        float3 radiance = skyView.SampleLevel(skyViewUv(direction), 0.0).rgb;
+        float3 radiance = skyLight(skyView, direction);
         sum += radiance * sin(latitude) * cos(latitude) * latitudeStep * azimuthStep;
     }
     skyShares[index] = sum;

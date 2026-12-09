@@ -21,6 +21,11 @@ class Document {
   // Replaces the contents of the element with this id with markup.
   virtual void setMarkup(std::string_view id, std::string_view rml) = 0;
   virtual void setClass(std::string_view id, std::string_view className, bool on) = 0;
+  // Scrolls the element with this id, one whose style lets it scroll (overflow-y: auto), down by
+  // this many dp, or up for a negative number, as far as its contents go.
+  virtual void scroll(std::string_view id, float dp) = 0;
+  // Scrolls whatever holds the element with this id just far enough to show it whole.
+  virtual void scrollIntoView(std::string_view id) = 0;
   // The ids of the elements the mouse clicked or moved onto since the previous call: for each
   // event, the nearest element with an id, from the one under the mouse outwards.
   virtual std::vector<std::string> takeClicks() = 0;

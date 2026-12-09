@@ -33,16 +33,69 @@ std::span<const IslandEntry> islands() {
 ]]
   @ONLY)
 
+# The credits page's own files: the app's credits.toml, and the notices it names, each found by
+# its file name.
+file(GLOB notices CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/credits/notices/*.txt")
+list(APPEND notices "${CMAKE_SOURCE_DIR}/engine/fonts/OFL.txt")
+set(declarations "")
+set(entries "")
+foreach(notice IN LISTS notices)
+  get_filename_component(name "${notice}" NAME)
+  string(MAKE_C_IDENTIFIER "notice_${name}" symbol)
+  string(APPEND declarations "extern const unsigned char ${symbol}[];\nextern const std::size_t ${symbol}_size;\n")
+  string(APPEND entries "      {\"${name}\", text(${symbol}, ${symbol}_size)},\n")
+endforeach()
+file(CONFIGURE
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/credits_contents.cpp"
+  CONTENT [[
+// Generated from client/credits/ and engine/fonts/OFL.txt.
+#include "credits.hpp"
+
+#include <cstddef>
+#include <utility>
+
+namespace archipelago::credits {
+
+extern const unsigned char credits_toml[];
+extern const std::size_t credits_toml_size;
+@declarations@
+namespace {
+std::string_view text(const unsigned char* bytes, std::size_t size) { return {reinterpret_cast<const char*>(bytes), size}; }
+}  // namespace
+
+std::string_view appCredits() { return text(credits_toml, credits_toml_size); }
+
+std::string_view notice(std::string_view file) {
+  static const std::pair<std::string_view, std::string_view> list[] = {
+@entries@  };
+  for (auto [name, text] : list) {
+    if (name == file) return text;
+  }
+  return {};
+}
+
+}  // namespace archipelago::credits
+]]
+  @ONLY)
+
 add_executable(archipelago_client
+  src/credits.cpp
   src/launcher.cpp
   src/main.cpp
   src/updates.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/build_contents.cpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/credits_contents.cpp"
 )
 set_target_properties(archipelago_client PROPERTIES OUTPUT_NAME "${ARCHIPELAGO_BUILD}")
 target_include_directories(archipelago_client PRIVATE src)
-target_link_libraries(archipelago_client PRIVATE archipelago::engine velopack::velopack)
+target_link_libraries(archipelago_client PRIVATE archipelago::engine velopack::velopack tomlplusplus::tomlplusplus)
 archipelago_embed_file(archipelago_client "${ARCHIPELAGO_BUILD_WINDOW_ICON}" archipelago::build window_icon)
+archipelago_embed_file(archipelago_client "${CMAKE_CURRENT_SOURCE_DIR}/credits/credits.toml" archipelago::credits credits_toml)
+foreach(notice IN LISTS notices)
+  get_filename_component(name "${notice}" NAME)
+  string(MAKE_C_IDENTIFIER "notice_${name}" symbol)
+  archipelago_embed_file(archipelago_client "${notice}" archipelago::credits ${symbol})
+endforeach()
 
 if(WIN32)
   # The build's icon and version, as Windows shows them for the program.
