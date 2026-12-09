@@ -19,6 +19,7 @@ namespace archipelago::input {
 enum class Key : std::uint16_t {
   A = 4, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
   Enter = 40, Escape = 41, Backspace = 42, Tab = 43, Space = 44,
+  LeftBracket = 47, RightBracket = 48,  // [ and ]
   Grave = 53,  // the ~ key, left of 1 on most keyboards
   F1 = 58, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
   Right = 79, Left = 80, Down = 81, Up = 82,

@@ -5,20 +5,11 @@
 A demo of water: a shore in the archipelago off Helsinki, about 60°N, facing the open Gulf of
 Finland to the south, with the camera orbiting near the waterline as in Sandbox, and waves
 coming in on granite and sand. Its rock is the region's grey gneiss and granite, banded with
-pink and white veins; its water is the Gulf's, brackish, green-brown and murky a few meters down. Real and beautiful in
-balance. It finds the best balance of look and speed on the iGPU, holding 30 FPS at the
-slowest frames, and sees how beautiful it can be on the eGPU.
+pink and white veins; its water is the Gulf's, brackish. Real and beautiful in balance. It finds the best balance of look and speed on the iGPU,
+holding 30 FPS at the slowest frames, and sees how beautiful it can be on the eGPU.
 
 Decided along the way:
 
-- **Kits.** A new layer, `kits/`, between the engine and the islands: ready-made building
-  blocks some islands want, which an island could equally do its own way. The engine is what
-  any island needs to run and what can't be done outside it. A kit uses the engine and other
-  kits; islands use the kits they choose; kits never use islands. CMake enforces it.
-- **Day and night.** The engine draws the sky and light for any sun position, from noon to
-  deep night. A sky clock kit places the sun and moon for a spot on Earth and a moment, and
-  runs the clock. Skerry's day lasts 20 minutes, on a date set in tuning, late August by
-  default: still summer, with a real dark night.
 - **Graphics toggles.** One on/off line per feature in the debug menu, all on by default,
   saved separately for each GPU; no presets and no guessing from the GPU. Off falls back to
   the cheaper way or to nothing. It's a tool for debugging and finding the balance, not a
@@ -26,21 +17,37 @@ Decided along the way:
 - **Art.** Found art comes from one source per island so it hangs together: for Skerry, Poly
   Haven (CC0, photo-scanned). Shapes made in code wear its textures.
 
+- **Labs.** Sky, clouds, land and water each get an island of their own, a Tool, to be got right
+  alone, then Skerry puts the approved pieces together: in one scene each kept getting in the way
+  of judging the others. Each lab has its own reference photos and independent reviews.
+
 Phases, each ending in something to see:
 
-9. **A day on the shore.** Real brightness from noon to night with exposure, a sky drawn for
-   the sun's position, the sky clock kit, and an orbit camera kit, which Sandbox uses too. Skerry
-   is a granite shoreline made in code with flat water, under a sun moving through an August day.
-10. **Water.** Waves, the sky reflected, sun glints, color deepening with depth, and foam
-    where it meets the rock.
-11. **Graphics toggles.** As decided above, and 30 FPS on the iGPU at the slowest frames.
-12. **Into the water.** The seabed seen through the surface, the shore reflected in it, and
-    water washing up the rocks and sand.
-13. **Found art.** glTF, materials that are rough or polished, and Poly Haven's rocks, pines
-    and ground.
-14. **Ray tracing.** Sharper reflections and softer shadows, as toggles on GPUs that have it.
+10. **Sky Lab.** A plain grey floor under the open sky, its clock run by hand: the sky, the sun,
+    haze and exposure, at every hour, dawn and dusk especially.
+11. **Cloud Lab.** Volumetric clouds over the same floor and sky: fair-weather cumulus with lit
+    tops and shaded bases, light scattering through their edges, thin wisps higher up, drifting
+    and changing through the day, lit by the same sun and casting shadows on the ground. Heavy on
+    the GPU, so they come with a cheaper form for the iGPU.
+12. **Rock Lab.** The shore's land on its own, on dry ground under a sun that moves, seen close and
+    far: granite, pink near the water and lichen-grey above, cracked into slabs; gravel; boulders;
+    and its plants: Scots pines on the higher rock, junipers and scrub in sheltered spots, grass in
+    the cracks, wildflowers. Its shapes and materials move out of Skerry into a rock kit for rock
+    in general, its materials, coloring, cracks and boulders, which Skerry builds its shore from and
+    Asteroid its asteroid. Poly Haven's plant models come as glTF, so glTF joins the engine here.
+13. **Water Lab.** Water against test shores side by side, since much of getting water right is
+    how it meets land: a gentle beach, gravel, a rock slab running in, a steep rock face, boulders
+    in the shallows. Waves from an FFT ocean spectrum, so they never repeat; the waterline running
+    up the shore and back as each wave arrives; foam where waves break and from the swash; color,
+    clarity and reflections.
+14. **Skerry, together.** The approved sky, clouds, land and water in one place, with forest on
+    the distant islands.
+15. **Graphics toggles.** As decided above, and 30 FPS on the iGPU at the slowest frames.
+16. **Into the water.** The seabed bent by the surface, the shore reflected in it.
+17. **Ray tracing.** Sharper reflections and softer shadows, as toggles on GPUs that have it.
 
-Sound waits; seasons (the date moving on each day, with snow and sea ice) come after.
+Sound waits; seasons (the date moving on each day, with snow and sea ice: the owner's winter
+references show snow capping the boulders, thin plates of ice, and a low sun across them) come after.
 
 ## Credits
 

@@ -39,7 +39,11 @@ class SkyClock {
   // Puts the sun, moon and stars into the scene, with an atmosphere.
   void light(render::Scene& scene) const;
 
+  // Moves the clock on (or back, for a negative number) by this many hours, running or not.
+  void scrub(float hours);
+
   float hour() const { return hour_; }  // local time, 0 to 24
+  bool running() const { return running_; }
 
  private:
   Place place_;

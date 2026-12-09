@@ -43,6 +43,8 @@ class Gpu {
   // How much textures seen at a slant are sharpened (anisotropic filtering); 1 when the GPU can't.
   float anisotropy() const { return anisotropy_; }
   // Whether the GPU can count how often each shader runs (pipeline statistics queries).
+  // Whether a fragment shader can give blending two outputs, as water uses.
+  bool dualSourceBlending() const { return dualSourceBlending_; }
   bool countsShaderRuns() const { return countsShaderRuns_; }
   std::uint32_t validationErrors() const { return validationErrors_.load(); }
 
@@ -65,6 +67,7 @@ class Gpu {
   bool validating_ = false;
   float anisotropy_ = 1.0f;
   bool countsShaderRuns_ = false;
+  bool dualSourceBlending_ = false;
   std::atomic<std::uint32_t> validationErrors_{0};
 };
 

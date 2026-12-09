@@ -207,6 +207,10 @@ void Gpu::createDevice(VkSurfaceKHR surface) {
     enable.features.samplerAnisotropy = VK_TRUE;
     anisotropy_ = std::min(8.0f, properties.properties.limits.maxSamplerAnisotropy);
   }
+  if (available.dualSrcBlend) {
+    enable.features.dualSrcBlend = VK_TRUE;
+    dualSourceBlending_ = true;
+  }
   if (available.pipelineStatisticsQuery) {
     enable.features.pipelineStatisticsQuery = VK_TRUE;
     countsShaderRuns_ = true;

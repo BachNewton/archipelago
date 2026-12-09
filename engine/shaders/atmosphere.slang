@@ -103,7 +103,7 @@ float3 multipleAt(float r, float sunCosine) {
 // show as blotches between neighboring directions of the sky, each lit or not by chance.
 float3 lightReaching(float r, float mu) {
     float closest = mu < 0.0 ? r * sqrt(max(1.0 - mu * mu, 0.0)) : r;
-    float lit = smoothstep(kGroundRadius - 2.0, kGroundRadius + 6.0, closest);
+    float lit = smoothstep(kGroundRadius - 4.0, kGroundRadius + 12.0, closest);
     if (lit <= 0.0) return 0.0;
     float grazing = -sqrt(max(1.0 - (kGroundRadius / r) * (kGroundRadius / r), 0.0));
     return transmittance.SampleLevel(transmittanceUv(r, max(mu, grazing + 1e-4)), 0.0).rgb * lit;
@@ -130,15 +130,21 @@ void skyViewMain(uint3 id: SV_DispatchThreadID) {
         rayleighPhases[l] = rayleighPhase(cosine);
         miePhases[l] = miePhase(cosine);
     }
-    // Steps closer together near the camera, where the air is densest.
-    const int steps = 64;
+    // Steps a little closer together near the camera, where the air is densest, but not so spread
+    // out far away that twilight's shadow edge, hundreds of kilometers off, falls between them;
+    // each direction samples its
+    // steps at its own fraction of the way through them, so where light changes sharply along the
+    // way, as at the Earth's shadow edge in twilight, neighboring directions don't line up into
+    // stripes but differ by a fine noise the picture's smoothing takes out.
+    const int steps = 128;
+    float shift = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
     float3 throughput = 1.0;
     float3 radiance = 0.0;
     float previous = 0.0;
     for (int i = 0; i < steps; ++i) {
-        float t = distance * pow((float(i) + 1.0) / steps, 2.0);
+        float t = distance * pow((float(i) + 1.0) / steps, 1.5);
         float step = t - previous;
-        float3 p = origin + direction * (previous + step * 0.5);
+        float3 p = origin + direction * (previous + step * shift);
         previous = t;
         float pr = length(p);
         float3 up = p / pr;

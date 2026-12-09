@@ -1,0 +1,102 @@
+# The files this island downloads the first time it's opened, rather than keeping in git: its
+# downloads/ folder as R2 holds it. Written by tools/cargo.mjs, so don't edit it by hand.
+
+[[file]]
+path = "textures/low_tide_rocks_color.jpg"
+sha256 = "69c2f628ac3802a55df5c39776bdb9ba0c7d1d8e98c91ef904133c5f203e73fc"
+size = 4495241
+
+[[file]]
+path = "textures/low_tide_rocks_height.jpg"
+sha256 = "32cec0c89a9d4c8ac627bc356c42f24e60679404a8bbdcf7d7b1812d972d9492"
+size = 1681586
+
+[[file]]
+path = "textures/low_tide_rocks_normal.jpg"
+sha256 = "608935ab834ee2d51d6489ed21ce6bf1ed87183f7a5c801b25b09246e026a663"
+size = 5940479
+
+[[file]]
+path = "textures/low_tide_rocks_occlusion.jpg"
+sha256 = "38df4511c8f15a55b3b43031a7b21262b0be5a114c21fb3310b71bafe0d0dea2"
+size = 3587347
+
+[[file]]
+path = "textures/low_tide_rocks_rough.jpg"
+sha256 = "e51a9729fecf207f8810347a77cf163a5e8f2f80847bb71b69a39aab68bac066"
+size = 3529087
+
+[[file]]
+path = "textures/rock_01_color.jpg"
+sha256 = "fe9013368539b5604602e64bfa48bef1a2a4c452fcb6894868fb556d0b14501c"
+size = 3020379
+
+[[file]]
+path = "textures/rock_01_height.jpg"
+sha256 = "5e6dadb099cf98fc4e5bc58ac9cfc449e05db76068ce81ef75e893eb2c1b0bdc"
+size = 747303
+
+[[file]]
+path = "textures/rock_01_normal.jpg"
+sha256 = "70427a2c81f85c0e1ee4a147e273d028c3d0188bad2583f2509d6df9a3d55b89"
+size = 2989093
+
+[[file]]
+path = "textures/rock_01_occlusion.jpg"
+sha256 = "a569590b9ca4b448bbaac0cc2b6c4d52e3012d4e81b0c5793d0034a5a621d663"
+size = 1794847
+
+[[file]]
+path = "textures/rock_01_rough.jpg"
+sha256 = "fad2e7353b9af032a36d394d33b23154ec7bce3371f9e9436cf318c5f863d64d"
+size = 1772336
+
+[[file]]
+path = "textures/rock_3_color.jpg"
+sha256 = "2e7d3905a272ac7a83b0011e8d453909a6a69bb020bfa99ea1e203c9f7d549df"
+size = 3274198
+
+[[file]]
+path = "textures/rock_3_height.jpg"
+sha256 = "446022b51bb0e887d9ad97d9b6c3d309998280a3276cb68610ebab648313cb76"
+size = 640465
+
+[[file]]
+path = "textures/rock_3_normal.jpg"
+sha256 = "018b06ff3c50f5bfca8619bd6807d20a35186fea8e02b18e85d0564932beade6"
+size = 4268677
+
+[[file]]
+path = "textures/rock_3_occlusion.jpg"
+sha256 = "3539f755cc54f324c08122e7b87b722aa5ca4ee568136b5a46ee0f713d2b3f32"
+size = 1874709
+
+[[file]]
+path = "textures/rock_3_rough.jpg"
+sha256 = "6e99d48bd19758e3bc7d008165fa14804da6c7a2a5f654f42a5b277198873c3a"
+size = 1334746
+
+[[file]]
+path = "textures/seaside_rock_color.jpg"
+sha256 = "a0e01ad03110a84046c0e7ee611cd6d20bf11a9001e96dfa6e92ac6b59989d83"
+size = 3883057
+
+[[file]]
+path = "textures/seaside_rock_height.jpg"
+sha256 = "8610c998b66eaf6bf2a3bf905e469b4824a480236723ef660ab7ed7209f9a2e7"
+size = 870843
+
+[[file]]
+path = "textures/seaside_rock_normal.jpg"
+sha256 = "4e067c8f418bb9f2fd5b6fd4bb018ad00a99e70076cf302c1a5581787e2ab8df"
+size = 4527854
+
+[[file]]
+path = "textures/seaside_rock_occlusion.jpg"
+sha256 = "050fcabb595e90bd247cd451e5bc932f2a95bb02ab0709826d2ca06cf0cc94c3"
+size = 2583864
+
+[[file]]
+path = "textures/seaside_rock_rough.jpg"
+sha256 = "21841d3cb5cc7fe7958c7b1edf099449bb10600c5fe667728b70de13d63ab62e"
+size = 1681507

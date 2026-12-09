@@ -41,9 +41,27 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
   sunsets. Dark scenes are seen as by night vision, colors fading to a cool grey. A night has
   a few times the real sky's own glow, so a moonless one still shows the land against the
   horizon.
-- `assets::loadModel` reads a model file into meshes and materials. A material is up to three
-  pictures (color, normal map, shine) as FBX's Phong shading has them; normal maps need no
-  tangents, which the shader works out per pixel, and their green points toward the picture's
-  top. A cut-out material's edges are smoothed by multisampling, not blending, so they need no
-  sorting.
+- Water (`Scene::water`): a level surface to the horizon, on rings of mesh that follow the
+  camera, finest near it, raised into Gerstner waves the wind sets; finer ripples only shade
+  it, and fade into roughness as they shrink below a pixel, so far water spreads glints wide
+  rather than shimmering. It reflects the sky by Fresnel, glints the sun and moon, and absorbs
+  and scatters by color, blending over what was drawn beneath it with two outputs (dual-source
+  blending): its own light, added, and how much of the bottom still shows, multiplied. A
+  height map of the ground gives its depth everywhere, which colors it, calms waves over the
+  shallows and laces the waterline with foam.
+- Materials are physically based, as glTF describes them: a color picture, a normal map, and a
+  surface picture holding occlusion, roughness, metalness and height (glTF's occlusion-
+  roughness-metalness picture, with height added in its alpha), lit by GGX (`brdf.slang`),
+  with the sky reflected sharply in polished surfaces and blurred in rough ones. Normal maps
+  need no tangents, which the shader works out per pixel, and their green points toward the
+  picture's top. Height becomes parallax near the camera, so relief stands up and hides what's
+  behind it at a slant. A varied material is laid by hex tiling (Mikkelsen's), each hexagon's
+  picture shifted and barely turned, its detail level taken from the continuous uv, so a small
+  picture laid over a wide area shows no grid; pictures for it should have their broad tones
+  flattened out, or the hexagons show as patches. An overlay is one large picture laid once
+  over a region of a mesh's uv, for detail that doesn't repeat (cracks, patches of color), its
+  alpha a height whose slope tilts the surface. Meshes can carry a color per vertex. A cut-out
+  material's edges are smoothed by multisampling, not blending, so they need no sorting.
+- `assets::loadModel` reads an FBX file into meshes and materials, turning FBX's Phong shine
+  into roughness; `assets::loadPicture` reads a PNG or JPEG.
 - `tests/convex_cutting.cpp` checks cutting convex solids: run it after touching `geometry/`.

@@ -68,8 +68,12 @@ nice to have; mobile isn't a target.
   versions while doing performance work, count the work instead of timing it: `--work`
   reports a frame's draws, triangles, shader runs, GPU memory and physics bodies, exactly the
   same every run whatever the machine is doing. Time frames only to learn what an amount of
-  work costs on the floor, or to judge an island done: then measure the app's own work,
-  repeat measurements, and check the machine's load before trusting a surprising number.
+  work costs on the floor, or to judge an island done: then measure the app's own work and
+  repeat measurements. Before timing, check the GPU, not just the CPU: nothing else may be
+  drawing, the owner's own running copy of the app included. `Get-Counter '\GPU
+  Engine(*engtype_3D)\Utilization Percentage'` shows each process's share of the GPU, and
+  `Get-Process archipelago` any copy that's open. If anything else is drawing, count the work
+  instead, or ask the owner to close it.
 - The setup changes: before measuring or judging frame rates, check what it is right now
   (which screen and its refresh rate, whether the eGPU is connected, whether it's on
   battery) rather than assuming the desk. Battery is a sometimes setup, not the floor:

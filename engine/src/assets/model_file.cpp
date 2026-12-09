@@ -218,6 +218,30 @@ struct MaterialDraft {
   bool transparent = false;  // whether it says it's see-through somewhere
 };
 
+// Phong's highlight as roughness: the exponent's usual match in the GGX model the renderer uses,
+// rougher where the shine picture and color say it reflects less.
+float roughnessOf(float shininess) { return std::sqrt(std::sqrt(2.0f / (std::max(shininess, 0.0f) + 2.0f))); }
+
+// The surface picture for a Phong material with a shine picture: roughness at each point from how
+// much it shines there, and nothing else.
+std::shared_ptr<render::Texture> surfaceFromShine(const render::Texture& shine, glm::vec3 shineColor, float shininess) {
+  auto surface = std::make_shared<render::Texture>();
+  surface->width = shine.width;
+  surface->height = shine.height;
+  surface->color = false;
+  surface->rgba.resize(shine.rgba.size());
+  float strength = std::max({shineColor.r, shineColor.g, shineColor.b});
+  float smoothest = roughnessOf(shininess);
+  for (std::size_t i = 0; i + 3 < shine.rgba.size(); i += 4) {
+    float shines = std::clamp(strength * std::max({shine.rgba[i], shine.rgba[i + 1], shine.rgba[i + 2]}) / 255.0f * 2.0f, 0.0f, 1.0f);
+    surface->rgba[i] = 255;
+    surface->rgba[i + 1] = static_cast<std::uint8_t>((1.0f + (smoothest - 1.0f) * shines) * 255.0f);
+    surface->rgba[i + 2] = 0;
+    surface->rgba[i + 3] = 255;
+  }
+  return surface;
+}
+
 MaterialDraft draftOf(const ufbx_material* material, Pictures& pictures) {
   MaterialDraft draft;
   if (!material) return draft;
@@ -353,9 +377,13 @@ ModelFile loadModel(const fs::path& path) {
     auto material = std::make_shared<render::Material>();
     material->color = draft.color;
     material->normal = draft.normal;
-    material->shine = draft.shine;
-    material->shineColor = draft.shineColor;
-    material->shininess = draft.shininess;
+    float strength = std::max({draft.shineColor.r, draft.shineColor.g, draft.shineColor.b});
+    if (draft.shine) {
+      material->surface = surfaceFromShine(*draft.shine, draft.shineColor, draft.shininess);
+      material->roughness = 1.0f;
+    } else {
+      material->roughness = 1.0f + (roughnessOf(draft.shininess) - 1.0f) * std::clamp(strength * 2.0f, 0.0f, 1.0f);
+    }
     material->cutout = draft.transparent && draft.color && hasTransparency(*draft.color);
     materials.emplace(source, material);
   }

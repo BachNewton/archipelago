@@ -9,8 +9,10 @@ static const float kTopRadius = 6460.0;
 // forward (Mie); ozone, high up, takes some red and green. Each thins out with height.
 static const float3 kRayleighScattering = float3(5.802, 13.558, 33.1) * 1e-3;  // per km at the ground
 static const float kRayleighHeight = 8.0;
-static const float kMieScattering = 3.996e-3;
-static const float kMieExtinction = 4.440e-3;
+// A summer day's haze over the Gulf, about two and a half times Hillaire's clear air: a paler sky
+// overhead and a hazy band at the horizon.
+static const float kMieScattering = 3.996e-3 * 2.5;
+static const float kMieExtinction = 4.440e-3 * 2.5;
 static const float kMieHeight = 1.2;
 static const float kMieForward = 0.8;
 static const float3 kOzoneAbsorption = float3(0.650, 1.881, 0.085) * 1e-3;

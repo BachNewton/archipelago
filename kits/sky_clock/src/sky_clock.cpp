@@ -59,8 +59,11 @@ void SkyClock::start(IslandContext& context, Place place) {
 
 void SkyClock::update(float seconds) {
   if (!running_ || dayMinutes_ <= 0.0f) return;
-  hour_ += seconds * 24.0f / (dayMinutes_ * 60.0f);
-  hour_ = std::fmod(hour_, 24.0f);
+  scrub(seconds * 24.0f / (dayMinutes_ * 60.0f));
+}
+
+void SkyClock::scrub(float hours) {
+  hour_ = std::fmod(hour_ + hours, 24.0f);
   if (hour_ < 0.0f) hour_ += 24.0f;
 }
 

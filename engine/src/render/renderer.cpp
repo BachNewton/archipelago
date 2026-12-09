@@ -72,16 +72,19 @@ struct SkyPushConstants {
 
 // Matches MaterialConstants in the lit shader: what a material says beyond its pictures.
 struct MaterialConstants {
-  glm::vec4 shine;     // rgb: shineColor; w: shininess
-  glm::vec4 settings;  // x: 1 when cut out; y: 1 with a normal map
+  glm::vec4 surface;   // x: roughness; y: metalness; z: height, meters
+  glm::vec4 settings;  // x: 1 when cut out; y: 1 with a normal map; z: uv units the pictures repeat over; w: 1 when varied
+  glm::vec4 overlay;   // xy: the overlay's corner in uv; z: its size, 0 for none; w: its relief, meters
 };
 
 MaterialConstants constantsOf(const Material& material) {
-  return {glm::vec4(material.shineColor, material.shininess),
-          glm::vec4(material.cutout ? 1.0f : 0.0f, material.normal ? 1.0f : 0.0f, 0.0f, 0.0f)};
+  return {glm::vec4(material.roughness, material.metalness, material.height, 0.0f),
+          glm::vec4(material.cutout ? 1.0f : 0.0f, material.normal ? 1.0f : 0.0f, material.pictureSize, material.varied ? 1.0f : 0.0f),
+          glm::vec4(material.overlayCorner, material.overlay ? material.overlaySize : 0.0f, material.overlayRelief)};
 }
 
 constexpr std::uint32_t kMaterialsPerPool = 64;
+constexpr std::uint32_t kMaterialPictures = 4;
 
 // What a pass's query counts, in this order: the vertex shader's runs, then the pixel shader's.
 constexpr VkQueryPipelineStatisticFlags kShaderRuns =
@@ -217,6 +220,7 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   atmosphere_ = std::make_unique<Atmosphere>(gpu_);
   finish_ = std::make_unique<Finish>(gpu_, colorFormat_, atmosphere_->lighting());
   createFrameData();
+  water_ = std::make_unique<WaterRenderer>(gpu_, frameLayout_, WaterRenderer::Target{hdrFormat_, depthFormat_, samples_});
   createMaterials();
   createLitPipelines(shaderCode("lit"));
   createSkyPipeline(shaderCode("sky"));
@@ -238,6 +242,7 @@ Renderer::~Renderer() {
   for (auto& [key, mesh] : meshes_) {
     destroyBuffer(gpu_, mesh.vertices);
     destroyBuffer(gpu_, mesh.influences);
+    destroyBuffer(gpu_, mesh.colors);
     destroyBuffer(gpu_, mesh.indices);
   }
   for (GpuBuffer& buffer : poses_) destroyBuffer(gpu_, buffer);
@@ -250,6 +255,7 @@ Renderer::~Renderer() {
   if (workQueries_) vkDestroyQueryPool(device, workQueries_, nullptr);
   destroyImage(gpu_, shadowMap_);
   destroyImage(gpu_, rockNoise_);
+  water_.reset();
   finish_.reset();
   atmosphere_.reset();
   for (VkSampler sampler : {shadowSampler_, rockSampler_, materialSampler_}) {
@@ -317,6 +323,8 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
     atmosphere_->reloadShader(spirv);
   } else if (name == "finish") {
     finish_->reloadShader(spirv);
+  } else if (name == "water") {
+    water_->reloadShader(spirv);
   }
 }
 
@@ -479,14 +487,14 @@ void Renderer::createRockNoise() {
   check(vkCreateSampler(gpu_.device(), &samplerInfo, nullptr, &rockSampler_), "Creating the rock noise's sampler");
 }
 
-// Each material's pictures are a descriptor set of their own: color, normal map and shine.
+// Each material's pictures are a descriptor set of their own: color, normal map, surface and overlay.
 void Renderer::createMaterials() {
-  VkDescriptorSetLayoutBinding bindings[3];
-  for (std::uint32_t i = 0; i < 3; ++i) {
+  VkDescriptorSetLayoutBinding bindings[kMaterialPictures];
+  for (std::uint32_t i = 0; i < kMaterialPictures; ++i) {
     bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
   }
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 3;
+  layoutInfo.bindingCount = kMaterialPictures;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(gpu_.device(), &layoutInfo, nullptr, &materialLayout_), "Creating the material layout");
 
@@ -563,6 +571,7 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
       {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
       {1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE},
       {2, sizeof(Influence), VK_VERTEX_INPUT_RATE_VERTEX},
+      {3, sizeof(glm::u8vec4), VK_VERTEX_INPUT_RATE_VERTEX},
   };
   VkVertexInputAttributeDescription attributes[] = {
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
@@ -576,12 +585,13 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
       {8, 2, VK_FORMAT_R16G16B16A16_UINT, offsetof(Influence, bones)},
       {9, 2, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Influence, weights)},
       {10, 1, VK_FORMAT_R32_UINT, offsetof(Instance, pose)},
+      {11, 3, VK_FORMAT_R8G8B8A8_UNORM, 0},
   };
   VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
   if (scene) {
-    vertexInput.vertexBindingDescriptionCount = 3;
+    vertexInput.vertexBindingDescriptionCount = 4;
     vertexInput.pVertexBindingDescriptions = bindings;
-    vertexInput.vertexAttributeDescriptionCount = 11;
+    vertexInput.vertexAttributeDescriptionCount = 12;
     vertexInput.pVertexAttributeDescriptions = attributes;
   }
 
@@ -664,6 +674,14 @@ Renderer::GpuMesh Renderer::upload(const Mesh& mesh) {
     std::memset(copy.influences.mapped, 0, influenceBytes);
   }
   flush(gpu_, copy.influences);
+  VkDeviceSize colorBytes = std::max<std::size_t>(mesh.vertices.size(), 1) * sizeof(glm::u8vec4);
+  copy.colors = createBuffer(gpu_, colorBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  if (mesh.colors.size() == mesh.vertices.size() && !mesh.colors.empty()) {
+    std::memcpy(copy.colors.mapped, mesh.colors.data(), mesh.colors.size() * sizeof(glm::u8vec4));
+  } else {
+    std::memset(copy.colors.mapped, 255, colorBytes);
+  }
+  flush(gpu_, copy.colors);
   copy.indices = createBuffer(gpu_, indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
   if (!mesh.vertices.empty()) std::memcpy(copy.vertices.mapped, mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex));
   if (!mesh.indices.empty()) std::memcpy(copy.indices.mapped, mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t));
@@ -742,7 +760,7 @@ const Renderer::GpuMesh& Renderer::gpuMesh(const std::shared_ptr<const Mesh>& me
   auto found = meshes_.find(mesh.get());
   // A mesh at the same address as one that's gone is a different mesh.
   if (found != meshes_.end() && found->second.mesh.lock() != mesh) {
-    retire({recordings_, {found->second.vertices, found->second.influences, found->second.indices}});
+    retire({recordings_, {found->second.vertices, found->second.influences, found->second.colors, found->second.indices}});
     meshes_.erase(found);
     found = meshes_.end();
   }
@@ -780,15 +798,16 @@ const Renderer::GpuMaterial& Renderer::gpuMaterial(VkCommandBuffer commands, con
   }
   if (found != materials_.end()) return found->second;
 
-  // What the material leaves out is the plain material's: white, a flat normal and full shine,
-  // which shineColor then sets.
+  // What the material leaves out is the plain material's: white, a flat normal, and a surface
+  // fully open to the sky and flat, its roughness and metalness the material's own.
   static const std::shared_ptr<const Texture> flat = onePixel({128, 128, 255, 255}, false);
   static const std::shared_ptr<const Texture> white = onePixel({255, 255, 255, 255}, false);
   const std::shared_ptr<const Texture>* pictures[] = {material->color ? &material->color : &plain_->color,
                                                       material->normal ? &material->normal : &flat,
-                                                      material->shine ? &material->shine : &white};
-  VkDescriptorImageInfo images[3];
-  for (int i = 0; i < 3; ++i) images[i] = {materialSampler_, gpuTexture(commands, *pictures[i]).image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                                                      material->surface ? &material->surface : &white,
+                                                      material->overlay ? &material->overlay : &white};
+  VkDescriptorImageInfo images[kMaterialPictures];
+  for (std::uint32_t i = 0; i < kMaterialPictures; ++i) images[i] = {materialSampler_, gpuTexture(commands, *pictures[i]).image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 
   GpuMaterial copy;
   copy.material = material;
@@ -803,7 +822,7 @@ const Renderer::GpuMaterial& Renderer::gpuMaterial(VkCommandBuffer commands, con
     }
   }
   if (!copy.set) {
-    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaterialsPerPool * 3};
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaterialsPerPool * kMaterialPictures};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
     poolInfo.maxSets = kMaterialsPerPool;
@@ -814,8 +833,8 @@ const Renderer::GpuMaterial& Renderer::gpuMaterial(VkCommandBuffer commands, con
     allocateInfo.descriptorPool = copy.pool;
     check(vkAllocateDescriptorSets(gpu_.device(), &allocateInfo, &copy.set), "Allocating a material");
   }
-  VkWriteDescriptorSet writes[3];
-  for (std::uint32_t i = 0; i < 3; ++i) {
+  VkWriteDescriptorSet writes[kMaterialPictures];
+  for (std::uint32_t i = 0; i < kMaterialPictures; ++i) {
     writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     writes[i].dstSet = copy.set;
     writes[i].dstBinding = i;
@@ -823,7 +842,7 @@ const Renderer::GpuMaterial& Renderer::gpuMaterial(VkCommandBuffer commands, con
     writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     writes[i].pImageInfo = &images[i];
   }
-  vkUpdateDescriptorSets(gpu_.device(), 3, writes, 0, nullptr);
+  vkUpdateDescriptorSets(gpu_.device(), kMaterialPictures, writes, 0, nullptr);
   return materials_.emplace(material.get(), copy).first->second;
 }
 
@@ -845,7 +864,7 @@ void Renderer::retireUnused() {
   });
   std::erase_if(meshes_, [&](auto& entry) {
     if (!entry.second.mesh.expired()) return false;
-    retire({recordings_, {entry.second.vertices, entry.second.influences, entry.second.indices}});
+    retire({recordings_, {entry.second.vertices, entry.second.influences, entry.second.colors, entry.second.indices}});
     return true;
   });
   std::erase_if(textures_, [&](auto& entry) {
@@ -980,9 +999,9 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
       vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &batch.material, 0, nullptr);
       vkCmdPushConstants(commands, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(MaterialConstants),
                          &batch.constants);
-      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer, batch.mesh->influences.buffer};
-      VkDeviceSize offsets[] = {0, 0, 0};
-      vkCmdBindVertexBuffers(commands, 0, 3, vertexBuffers, offsets);
+      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer, batch.mesh->influences.buffer, batch.mesh->colors.buffer};
+      VkDeviceSize offsets[] = {0, 0, 0, 0};
+      vkCmdBindVertexBuffers(commands, 0, 4, vertexBuffers, offsets);
       vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
       vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
     }
@@ -1107,6 +1126,9 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   }
 
+  bool water = scene.water && water_->available();
+  if (water) water_->prepare(commands, frame, *scene.water, scene.camera.position, [this](GpuBuffer buffer) { retire({recordings_, {buffer}}); });
+
   // Attachments start fresh each frame. The barriers also wait for the previous frame's reading of
   // the drawn picture and copy out of the finished one before drawing over them.
   imageBarrier(commands, hdr_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -1182,6 +1204,18 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     work->passes[2].triangles = 1;
   }
 
+  // The water last of all, over what's under it.
+  if (water) {
+    beginPass(3);
+    std::uint64_t triangles = water_->draw(commands, frame, frameSet);
+    endPass(3);
+    if (work) {
+      work->passes[3].draws = 1;
+      work->passes[3].shapes = 1;
+      work->passes[3].triangles = triangles;
+    }
+  }
+
   vkCmdEndRendering(commands);
 
   // Finishing: with an atmosphere, the exposure adapts to what was drawn; then the picture is
@@ -1204,18 +1238,18 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBeginRendering(commands, &finishRendering);
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
-  beginPass(3);
+  beginPass(4);
   finish_->recordFinish(commands, finishing);
-  endPass(3);
+  endPass(4);
   if (work) {
-    work->passes[3].draws = 1;
-    work->passes[3].shapes = 1;
-    work->passes[3].triangles = 1;
+    work->passes[4].draws = 1;
+    work->passes[4].shapes = 1;
+    work->passes[4].triangles = 1;
   }
   if (overlay) {
-    beginPass(4);
+    beginPass(5);
     overlay(commands);
-    endPass(4);
+    endPass(5);
   }
   vkCmdEndRendering(commands);
 
@@ -1263,7 +1297,7 @@ void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay, Work* wor
     pass.pixelRuns = runs[1];
   }
   for (const auto& [key, texture] : textures_) work->textureBytes += texture.bytes;
-  for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.vertices.size + mesh.indices.size;
+  for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.vertices.size + mesh.influences.size + mesh.colors.size + mesh.indices.size;
   VmaTotalStatistics statistics;
   vmaCalculateStatistics(gpu_.allocator(), &statistics);
   work->gpuBytes = statistics.total.statistics.allocationBytes;

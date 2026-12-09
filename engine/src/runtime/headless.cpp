@@ -21,6 +21,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <memory>
 #include <thread>
@@ -52,7 +53,7 @@ void reportWork(const render::Renderer::Work& work, const physics::World::Counts
     }
     // The interface draws itself, so only its shader runs are counted; shadows' pixels are the
     // shadow map's, not the picture's.
-    bool interface = i == 4;
+    bool interface = std::string_view(pass.name) == "interface";
     bool shadows = i == 0;
     bool runs = work.shaderRunsCounted;
     log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9}", pass.name, interface ? "-" : grouped(pass.draws),

@@ -1,0 +1,20 @@
+# Sky Lab's tuning values. Saving this file changes them in the running app.
+
+[camera]
+turn_speed = 1.8          # radians a second, from the keys
+stick_turn_speed = 2.4    # radians a second, from a stick at full tilt
+mouse_turn = 0.005        # radians per pixel the mouse moves
+zoom_speed = 14.0         # meters a second, from keys and triggers
+
+[clock]
+year = 2026
+month = 8
+day = 25
+start_hour = 19.0       # local time (EEST) when the island opens
+day_minutes = 20.0      # real minutes a whole day takes
+
+[scrub]
+hours_per_second = 2.0  # how fast holding a scrub key runs the clock
+
+[floor]
+color = [0.18, 0.18, 0.18]   # linear RGB: a neutral grey, about as bright as weathered stone

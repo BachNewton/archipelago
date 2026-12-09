@@ -16,11 +16,18 @@ day_minutes = 20.0      # real minutes a whole day takes
 [place]
 sea_azimuth = 240.0     # degrees from north toward east that the shore faces the open sea
 
+[look]
+rock = 0    # 0 rock_01, 1 seaside_rock, 2 rock_3
+
 [granite]
-color = [0.42, 0.33, 0.30]   # linear RGB: the archipelago's pink-grey granite
+color = [1.45, 1.45, 1.45]   # linear RGB, times its greyed pictures and the colors the shore gives it
 
 [sand]
-color = [0.55, 0.47, 0.36]
+color = [1.0, 1.0, 1.0]
 
 [water]
-color = [0.02, 0.05, 0.06]
+# Per meter: how much of each color the water absorbs, and how much it scatters.
+absorption = [0.5, 0.18, 0.22]
+scattering = [0.008, 0.012, 0.014]
+wind_speed = 5.0        # meters a second
+wind_angle = 15.0       # degrees off blowing straight in from the sea

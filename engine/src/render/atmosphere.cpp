@@ -8,9 +8,9 @@ namespace archipelago::render {
 namespace {
 
 constexpr VkFormat kFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkExtent2D kTransmittanceSize{256, 64};
+constexpr VkExtent2D kTransmittanceSize{512, 128};
 constexpr VkExtent2D kMultipleSize{32, 32};
-constexpr VkExtent2D kSkyViewSize{192, 108};
+constexpr VkExtent2D kSkyViewSize{384, 216};
 
 // Matches Lighting in air.slang.
 struct Lighting {

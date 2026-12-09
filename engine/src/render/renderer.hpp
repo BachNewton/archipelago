@@ -6,6 +6,7 @@
 #include "render/finish.hpp"
 #include "render/gpu.hpp"
 #include "render/resources.hpp"
+#include "render/water.hpp"
 
 #include <array>
 #include <cstdint>
@@ -76,8 +77,8 @@ class Renderer {
   // and the moon up.
   static glm::vec3 shadowCaster(const Scene& scene);
 
-  // Replaces one of the scene's shaders ("lit", "sky", "atmosphere" or "finish") with a recompiled
-  // one. Waits for the GPU to be idle.
+  // Replaces one of the scene's shaders ("lit", "sky", "water", "atmosphere" or "finish") with a
+  // recompiled one. Waits for the GPU to be idle.
   void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
 
   // The work one frame asks of the GPU, counted rather than timed: the same frame counts exactly
@@ -96,9 +97,9 @@ class Renderer {
       std::uint64_t pixelRuns = 0;
       bool happened = false;
     };
-    // The sun's shadows, the scene's shapes, the sky behind them, finishing the picture, and the
-    // interface over it.
-    std::array<Pass, 5> passes{Pass{"shadows"}, Pass{"shapes"}, Pass{"sky"}, Pass{"finish"}, Pass{"interface"}};
+    // The sun's shadows, the scene's shapes, the sky behind them, the water over them, finishing
+    // the picture, and the interface over it.
+    std::array<Pass, 6> passes{Pass{"shadows"}, Pass{"shapes"}, Pass{"sky"}, Pass{"water"}, Pass{"finish"}, Pass{"interface"}};
     bool shaderRunsCounted = false;
     std::uint64_t textureBytes = 0;  // the textures' GPU copies, with their smaller versions
     std::uint64_t meshBytes = 0;     // the meshes' GPU copies
@@ -117,6 +118,7 @@ class Renderer {
     std::weak_ptr<const Mesh> mesh;
     GpuBuffer vertices;
     GpuBuffer influences;  // zeros for a mesh that doesn't bend
+    GpuBuffer colors;      // white for a mesh without its own
     GpuBuffer indices;
     std::uint32_t indexCount = 0;
   };
@@ -179,6 +181,7 @@ class Renderer {
   GpuImage depth_;
   std::unique_ptr<Atmosphere> atmosphere_;
   std::unique_ptr<Finish> finish_;
+  std::unique_ptr<WaterRenderer> water_;
   float frameSeconds_ = 1.0f / 60.0f;
   bool settled_ = false;  // whether the exposure has settled on an atmosphere since the last frame without one
 
@@ -203,7 +206,7 @@ class Renderer {
   VkSampler rockSampler_ = VK_NULL_HANDLE;
 
   std::shared_ptr<const Mesh> cube_;
-  std::shared_ptr<const Material> plain_;  // for models without a material: white, smooth and without shine
+  std::shared_ptr<const Material> plain_;  // for models without a material: white and smooth
   std::unordered_map<const Mesh*, GpuMesh> meshes_;
   std::unordered_map<const Texture*, GpuTexture> textures_;
   std::unordered_map<const Material*, GpuMaterial> materials_;

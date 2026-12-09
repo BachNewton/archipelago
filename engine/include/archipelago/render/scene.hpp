@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace archipelago::render {
@@ -54,6 +55,10 @@ struct Mesh {
   };
   std::vector<Vertex> vertices;
   std::vector<Influence> influences;   // one per vertex, or none
+  // Each vertex's color, times the model's and its material's, blended across each triangle: for a
+  // surface that changes color across its shape, such as rock pink by the water and lichen-grey
+  // above. One per vertex, or none for white; alpha is unused.
+  std::vector<glm::u8vec4> colors;
   std::vector<std::uint32_t> indices;  // three per triangle, counter-clockwise seen from outside
 };
 
@@ -66,16 +71,39 @@ struct Texture {
   bool color = true;               // a picture of colors, in sRGB; false for data, such as a normal map
 };
 
-// What a surface is made of, from pictures. Any picture left out changes nothing: without a color
-// picture the surface is the model's color, without a normal map it's as smooth as its mesh, and
-// without a shine picture its highlight is shineColor everywhere.
+// What a surface is made of, from pictures, as physically based materials describe it (glTF's
+// metallic-roughness): its color, which way it faces at each point, how rough or polished it is,
+// whether it's metal, how much of the sky's light reaches into its crevices, and how high each
+// point stands. Any picture left out changes nothing: without a color picture the surface is the
+// model's color, without a normal map it's as smooth as its mesh, and without a surface picture
+// it's `roughness` and `metalness` everywhere, fully open to the sky and flat.
 struct Material {
   std::shared_ptr<const Texture> color;   // times the model's color
   std::shared_ptr<const Texture> normal;  // which way the surface faces at each point, green toward the picture's top
-  std::shared_ptr<const Texture> shine;   // times shineColor: how brightly each point reflects the sun
-  glm::vec3 shineColor{0.0f};             // linear RGB; black for no highlight
-  float shininess = 20.0f;                // how tight the highlight is: 2 is a broad sheen, 100 a pinpoint
-  bool cutout = false;                    // where the color picture's alpha is below a half, there's no surface
+  // Red: occlusion, how much of the sky's light reaches each point (1 all of it); green:
+  // roughness, times `roughness`; blue: metalness, times `metalness`; alpha: height, 0 the lowest
+  // point and 1 the highest, `height` meters apart. Red, green and blue are glTF's
+  // occlusion-roughness-metalness picture.
+  std::shared_ptr<const Texture> surface;
+  float roughness = 0.6f;  // 0 polished like glass, 1 matte like chalk
+  float metalness = 0.0f;  // 0 stone, wood or skin; 1 bare metal
+  float height = 0.0f;     // meters between the surface picture's lowest and highest points: 0 for flat
+  bool cutout = false;     // where the color picture's alpha is below a half, there's no surface
+  // How far the pictures span in the mesh's uv: they repeat every this many units. A mesh with uv
+  // in meters, such as ground, sets it to a picture's real width.
+  float pictureSize = 1.0f;
+  // A picture laid once over a region of the mesh's uv, for detail that doesn't repeat, such as the
+  // cracks and patches of color on ground made in code: its color multiplies the surface's, and its
+  // alpha is a height, `overlayRelief` meters from 0 to 1, whose slope tilts the surface, so a
+  // groove in it catches the light. Outside the region it changes nothing.
+  std::shared_ptr<const Texture> overlay;
+  glm::vec2 overlayCorner{0.0f};  // the region's smallest u and v
+  float overlaySize = 1.0f;       // uv units along each side
+  float overlayRelief = 0.0f;
+  // For large surfaces such as ground: the pictures are laid in hexagons about a picture across,
+  // each shifted and turned at random, blending between them, with a slow variation in tone, so
+  // one small picture repeated over a wide area shows no grid. It reads each picture three times.
+  bool varied = false;
 };
 
 // A mesh placed, rotated and sized by its transform.
@@ -118,6 +146,31 @@ enum class Sky : std::uint8_t {
   Atmosphere,
 };
 
+// The ground's height over a square, for water to know how deep it is everywhere: the depth
+// colors the water, calms its waves near the shore and puts foam along the waterline. Like a Mesh,
+// one HeightMap is shared by everything that uses it, and the renderer keeps its copy on the GPU
+// while it exists.
+struct HeightMap {
+  glm::vec2 corner{0.0f};    // the square's smallest x and z
+  float size = 1.0f;         // meters along each side
+  std::uint32_t resolution = 1;  // points along each side, the first at the corner, the last at the far edge
+  std::vector<float> heights;    // resolution × resolution, in rows along x, row by row along z
+};
+
+// A sea or lake: a level surface stretching to the horizon, its waves raised by the wind. Light
+// reflects off it, more at a glancing angle; the sun and moon glint in it; and light going in is
+// absorbed and scattered by the water, so the bottom shows through shallows and fades with depth.
+struct Water {
+  float level = 0.0f;
+  float time = 0.0f;              // seconds, which the waves move by: advance it to animate them
+  glm::vec2 wind{5.0f, 0.0f};     // meters a second along x and z, the way it blows: the waves' size and heading
+  // How much of each color the water takes out of light per meter, and how much it sends off in
+  // other directions: absorbing blue and scattering more makes the murky green-brown of the Baltic.
+  glm::vec3 absorption{0.45f, 0.12f, 0.3f};
+  glm::vec3 scattering{0.25f, 0.3f, 0.25f};
+  std::shared_ptr<const HeightMap> ground;  // none: deep everywhere
+};
+
 // Everything to draw in one frame.
 struct Scene {
   static constexpr std::size_t kMaxLights = 8;
@@ -155,6 +208,7 @@ struct Scene {
   std::vector<Box> boxes;
   std::vector<Model> models;
   std::vector<PointLight> lights;  // the first kMaxLights shine
+  std::optional<Water> water;
 };
 
 }  // namespace archipelago::render
