@@ -123,6 +123,9 @@ class SkyLab final : public Island {
                        std::abs(place.longitude), place.longitude >= 0.0f ? 'E' : 'W', kPlaceName);
   }
 
+  // Nothing here has edges to smooth but the floor's, at the horizon.
+  bool antiAliasing() const override { return false; }
+
   void draw(IslandContext& context, render::Scene& scene) override {
     (void)context;
     camera_.place(scene.camera, glm::vec3(0.0f, 1.6f, 0.0f));
@@ -147,4 +150,4 @@ class SkyLab final : public Island {
 }  // namespace
 }  // namespace archipelago::skylab
 
-ARCHIPELAGO_ISLAND(skylab, "Sky Lab", Tool, archipelago::skylab::SkyLab)
+ARCHIPELAGO_ISLAND(skylab, "Sky Lab", Demo, archipelago::skylab::SkyLab)

@@ -194,6 +194,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     addEngineOptions(debug, settings, std::string(entry.info.name));
     std::unique_ptr<Island> island = entry.create();
     island->start(context);
+    settings.antiAliasing = options.graphics.antiAliasing && island->antiAliasing();
     if (auto problem = applyTuning(tuning, readTuning(entry.files))) notices.error(*problem);
     ui::DebugMenu debugMenu(ui.context(), debug);
     debugMenu.setOpen(false);
@@ -340,6 +341,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
       lap(sections.interface);
 
       presenter.setLimitToDisplay(settings.limitToDisplay);
+      renderer.setAntiAliasing(settings.antiAliasing);
       renderer.setFrameSeconds(seconds);
       render::Scene scene;
       island->draw(context, scene);

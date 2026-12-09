@@ -13,6 +13,7 @@ namespace archipelago {
 struct GraphicsOptions {
   std::string gpu;          // part of a GPU's name to prefer; empty chooses automatically
   bool validation = false;  // run Vulkan's error checker and fail on any error it reports
+  bool antiAliasing = true;  // false starts every island without anti-aliasing (see Island::antiAliasing)
 };
 
 // Where an island's downloads come from and where they're kept.

@@ -203,7 +203,8 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   VkPhysicalDeviceProperties properties;
   vkGetPhysicalDeviceProperties(gpu_.physicalDevice(), &properties);
   VkSampleCountFlags supported = properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts;
-  samples_ = (supported & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+  antiAliasedSamples_ = (supported & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+  samples_ = antiAliasedSamples_;
 
   cube_ = buildCube();
   auto plain = std::make_shared<Material>();
@@ -313,6 +314,18 @@ void Renderer::destroyTargets() {
   destroyImage(gpu_, hdr_);
   destroyImage(gpu_, resolved_);
   destroyImage(gpu_, depth_);
+}
+
+void Renderer::setAntiAliasing(bool on) {
+  VkSampleCountFlagBits wanted = on ? antiAliasedSamples_ : VK_SAMPLE_COUNT_1_BIT;
+  if (mode_ == Mode::InterfaceOnly || wanted == samples_) return;
+  vkDeviceWaitIdle(gpu_.device());
+  samples_ = wanted;
+  destroyTargets();
+  createTargets();
+  reloadShader("lit", shaderCode("lit"));
+  reloadShader("sky", shaderCode("sky"));
+  water_->setSamples(samples_);
 }
 
 void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t> spirv) {

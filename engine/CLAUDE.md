@@ -69,6 +69,10 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
   over a region of a mesh's uv, for detail that doesn't repeat (cracks, patches of color), its
   alpha a height whose slope tilts the surface. Meshes can carry a color per vertex. A cut-out
   material's edges are smoothed by multisampling, not blending, so they need no sorting.
+- Shapes' edges are anti-aliased by multisampling, 4 samples a pixel, which quadruples the
+  pictures each frame clears and draws into (227 MB a frame at 3440×1440). An island can start
+  without it (`Island::antiAliasing`), as can every island with `--no-anti-aliasing`; the debug
+  menu switches it, rebuilding the pictures and pipelines on the spot.
 - `assets::loadModel` reads an FBX file into meshes and materials, turning FBX's Phong shine
   into roughness; `assets::loadPicture` reads a PNG or JPEG.
 - `tests/convex_cutting.cpp` checks cutting convex solids: run it after touching `geometry/`.

@@ -13,6 +13,7 @@ struct EngineSettings {
   float physicsSpeed = 1.0f;
   bool stepRequested = false;
   bool limitToDisplay = true;
+  bool antiAliasing = true;
   bool showShadowArea = false;  // where the sun's shadows are worked out
   bool restartRequested = false;
 };
@@ -22,6 +23,7 @@ inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, cons
   debug.section("Engine");
   debug.toggle("Stats overlay", settings.showStats);
   debug.toggle("Limit frame rate to display", settings.limitToDisplay);
+  debug.toggle("Anti-aliasing (4x MSAA)", settings.antiAliasing);
   debug.toggle("Show the shadow area", settings.showShadowArea);
   debug.toggle("Pause physics", settings.pausePhysics);
   debug.button("Step physics once", [&settings] { settings.stepRequested = true; });

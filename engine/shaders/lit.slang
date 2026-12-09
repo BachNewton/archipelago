@@ -380,10 +380,12 @@ struct Surfacing {
 Surfacing surfaceAt(VertexOutput input, float3 surface, float3 toCamera, float distance) {
     Placements placements = placementsAt(input.uv);
     // The colors first, unshifted, to weigh the hexagons by.
+    // Every loop over the placements runs to three, skipping those past their count, so the
+    // compiler unrolls it and the arrays stay in registers rather than going out to memory.
     float4 colors[3];
     float3 shades[3];
-    for (uint i = 0; i < placements.count; ++i) {
-        colors[i] = colorPicture.SampleGrad(placements.uv[i], placements.across[i], placements.down[i]);
+    [unroll] for (uint i = 0; i < 3; ++i) {
+        colors[i] = i < placements.count ? colorPicture.SampleGrad(placements.uv[i], placements.across[i], placements.down[i]) : 0.0;
         shades[i] = colors[i].rgb;
     }
     sharpenPlacements(placements, shades);
@@ -392,7 +394,8 @@ Surfacing surfaceAt(VertexOutput input, float3 surface, float3 toCamera, float d
     s.color = 0.0;
     s.normal = 0.0;
     float4 picture = 0.0;
-    for (uint i = 0; i < placements.count; ++i) {
+    [unroll] for (uint i = 0; i < 3; ++i) {
+        if (i >= placements.count) continue;
         float2 uv = placements.uv[i] + mul(placements.turn[i], relief);
         float w = placements.weight[i];
         float2 across = placements.across[i], down = placements.down[i];

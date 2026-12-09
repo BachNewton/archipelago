@@ -52,6 +52,9 @@ class Renderer {
   // How long since the last frame drawn, which the exposure adapts over; a recording's frames are
   // evenly apart, so its exposure adapts the same way every run.
   void setFrameSeconds(float seconds) { frameSeconds_ = seconds; }
+  // Anti-aliasing by multisampling, 4 samples a pixel, on by default. Switching it waits for the
+  // GPU and makes the pictures and pipelines anew, a moment's pause.
+  void setAntiAliasing(bool on);
 
   // Records drawing `scene`, then `overlay` if given. Afterwards image() holds the picture, ready
   // to be copied from (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL). `frame` picks this frame's share of
@@ -189,6 +192,7 @@ class Renderer {
   VkFormat colorFormat_;
   VkFormat depthFormat_ = VK_FORMAT_D32_SFLOAT;
   VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
+  VkSampleCountFlagBits antiAliasedSamples_ = VK_SAMPLE_COUNT_1_BIT;  // 4 where the GPU can, else 1
   VkExtent2D size_;
 
   // The scene is drawn into hdr_ (through multisampled_ when multisampling, averaged into hdr_),

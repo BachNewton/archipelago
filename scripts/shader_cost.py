@@ -107,7 +107,7 @@ def analyze(rga: str, slangc: str, shader: Path, stage: str, entry: str, work: P
     with stats.open(newline="") as f:
         row = next(csv.DictReader(f))
     lines, labels = instructions(isa)
-    return {"vgprs": int(row["USED_VGPRs"]), "spills": int(row["VGPR_SPILLS"]) + int(row["SCRATCH_MEM"] or 0),
+    return {"vgprs": int(row["USED_VGPRs"]), "spills": int(row["VGPR_SPILLS"]), "scratch": int(row["SCRATCH_MEM"] or 0),
             "whole": tally(lines), "loops": [tally(lines[a:b + 1]) for a, b in loops(lines, labels)]}, None
 
 
@@ -127,7 +127,8 @@ def main():
                     print(f"  {name:<34} not analyzed: {problem}")
                     continue
                 w = cost["whole"]
-                spills = f", SPILLS {cost['spills']}" if cost["spills"] else ""
+                spills = f", {cost['spills']} SPILLED" if cost["spills"] else ""
+                spills += f", {cost['scratch']} bytes in memory" if cost["scratch"] else ""
                 print(f"  {name:<34} {cost['vgprs']:>3} registers{spills}; {w['instructions']:>5} instructions, "
                       f"{w['reads']:>3} reads, {w['slow']:>3} slow")
                 for i, loop in enumerate(cost["loops"]):

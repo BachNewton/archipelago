@@ -53,6 +53,10 @@ class Island {
   // How many times a second physics steps. Higher rates react sooner and keep fast collisions
   // stable; lower rates cost less. Drawing blends between steps, so motion is even at any rate.
   virtual float physicsStepsPerSecond() const { return 60.0f; }
+  // Whether shapes' edges start anti-aliased (4x MSAA); the debug menu switches it either way.
+  // It quadruples the pictures each frame draws into, so an island with no shapes to smooth, only
+  // sky and ground, is better without it.
+  virtual bool antiAliasing() const { return true; }
 };
 
 // What an island is meant to be. The three work the same way; the kind says the intent, and a

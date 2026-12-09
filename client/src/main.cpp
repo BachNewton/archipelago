@@ -81,6 +81,7 @@ that island directly.
   --gpu <name>          prefer the GPU whose name contains this
   --validation          check rendering with Vulkan's validation layer and fail on any error
   --no-validation       skip that check (it runs by default in debug builds)
+  --no-anti-aliasing    start without anti-aliasing (the debug menu switches it)
   --no-stats            start without the stats overlay
   --fullscreen          start in borderless fullscreen (F11 switches)
   --uncapped            don't wait for the display's refresh (the debug menu switches it)
@@ -174,6 +175,9 @@ std::optional<Arguments> parse(int argc, char** argv) {
     } else if (arg == "--no-validation") {
       arguments.graphics.validation = false;
       arguments.graphicsArguments.emplace_back("--no-validation");
+    } else if (arg == "--no-anti-aliasing") {
+      arguments.graphics.antiAliasing = false;
+      arguments.graphicsArguments.emplace_back("--no-anti-aliasing");
     } else if (arg == "--uncapped") {
       arguments.uncapped = true;
     } else if (arg == "--fullscreen") {

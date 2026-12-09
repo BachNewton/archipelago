@@ -197,6 +197,11 @@ void WaterRenderer::setHeightMap(std::uint32_t frame, VkImageView view) {
   bound_[frame] = view;
 }
 
+void WaterRenderer::setSamples(VkSampleCountFlagBits samples) {
+  target_.samples = samples;
+  reloadShader(shaderCode("water"));
+}
+
 void WaterRenderer::reloadShader(std::span<const std::uint32_t> spirv) {
   if (!gpu_.dualSourceBlending()) return;
   vkDeviceWaitIdle(gpu_.device());

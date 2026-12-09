@@ -110,6 +110,8 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   addEngineOptions(debug, settings, std::string(entry.info.name));
   std::unique_ptr<Island> island = entry.create();
   island->start(context);
+  settings.antiAliasing = options.graphics.antiAliasing && island->antiAliasing();
+  renderer.setAntiAliasing(settings.antiAliasing);
   if (auto problem = applyTuning(tuning, readTuning(entry.files))) log::warn("{}", *problem);
   if (!options.tuning.empty()) {
     std::string overrides;

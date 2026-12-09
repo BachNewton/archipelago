@@ -41,6 +41,8 @@ class WaterRenderer {
   std::uint64_t draw(VkCommandBuffer commands, std::uint32_t frame, VkDescriptorSet frameSet);
 
   void reloadShader(std::span<const std::uint32_t> spirv);
+  // Draws into pictures of this many samples a pixel from now on.
+  void setSamples(VkSampleCountFlagBits samples);
 
  private:
   void createPipeline(std::span<const std::uint32_t> spirv);
