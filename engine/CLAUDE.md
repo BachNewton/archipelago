@@ -16,6 +16,9 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
 - In the dev build, shaders are read from the build's files rather than embedded, so a
   running island recompiles them when saved; tuning files reload the same way.
 - Rendering runs clean under `--validation`; keep it reporting no errors.
+- The same scene draws the same way every run: batches go in the order the scene first lists
+  them, never by memory address, so `--work`'s counts repeat exactly. Pixel shader runs depend
+  on draw order, since a shape drawn behind one already there is skipped before it's shaded.
 - An island's downloads are all on disk before it starts: in a window, the files missing from the
   cache download first, on a progress screen of their own that retries every few seconds and
   quits on Escape or Back; headless runs download them and fail at the first error. Each file

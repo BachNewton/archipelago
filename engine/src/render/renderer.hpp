@@ -69,10 +69,35 @@ class Renderer {
   // to be idle.
   void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
 
+  // The work one frame asks of the GPU, counted rather than timed: the same frame counts exactly
+  // the same every run on the same GPU and driver, however busy the machine is, so two versions of
+  // a scene can be compared without timing either.
+  struct Work {
+    struct Pass {
+      const char* name;
+      std::uint32_t draws = 0;      // draw calls
+      std::uint32_t shapes = 0;     // shapes drawn, of every draw
+      std::uint64_t triangles = 0;  // triangles sent to the GPU
+      // How often its shaders ran: once per corner of a triangle, and once per pixel a triangle
+      // covered (after anything nearer was drawn, early depth testing may skip some). Zero where the
+      // GPU can't count them, or for a pass that didn't happen.
+      std::uint64_t vertexRuns = 0;
+      std::uint64_t pixelRuns = 0;
+      bool happened = false;
+    };
+    // The sun's shadows, the scene's shapes, the sky behind them, and the interface over them.
+    std::array<Pass, 4> passes{Pass{"shadows"}, Pass{"shapes"}, Pass{"sky"}, Pass{"interface"}};
+    bool shaderRunsCounted = false;
+    std::uint64_t textureBytes = 0;  // the textures' GPU copies, with their smaller versions
+    std::uint64_t meshBytes = 0;     // the meshes' GPU copies
+    std::uint64_t gpuBytes = 0;      // all the GPU memory the app has in use
+  };
+
   // Draws `scene` and reads the picture back.
   Pixels capture(const Scene& scene, const Overlay& overlay = {});
-  // Draws `scene` and waits for the GPU to finish, without reading the picture back.
-  void drawAndWait(const Scene& scene, const Overlay& overlay = {});
+  // Draws `scene` and waits for the GPU to finish, without reading the picture back; with `work`,
+  // also counts the frame's work into it.
+  void drawAndWait(const Scene& scene, const Overlay& overlay = {}, Work* work = nullptr);
 
  private:
   // A mesh's copy on the GPU, kept while the mesh exists.
@@ -86,6 +111,7 @@ class Renderer {
   struct GpuTexture {
     std::weak_ptr<const Texture> texture;
     GpuImage image;
+    VkDeviceSize bytes = 0;
   };
   // A material's pictures, as the shaders see them.
   struct GpuMaterial {
@@ -162,6 +188,11 @@ class Renderer {
   std::vector<Retired> retired_;
   std::uint64_t recordings_ = 0;
   std::array<GpuBuffer, kFramesInFlight> instances_;
+
+  // Counting a frame's work: the frame record() counts into, while capture() asks for it, and a
+  // query for each of its passes.
+  Work* counting_ = nullptr;
+  VkQueryPool workQueries_ = VK_NULL_HANDLE;
 };
 
 }  // namespace archipelago::render

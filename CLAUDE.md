@@ -61,9 +61,12 @@ nice to have; mobile isn't a target.
 - 100 FPS is the ideal; 60 the minimum for islands that need quick reactions; 30 the
   floor, only for islands that don't and whose fidelity is worth it. A rate counts only
   if the slowest frames meet it, never on average, and motion must look even.
-- The machine is shared: other work can take CPU and GPU at any moment. Measure the
-  app's own work where possible, repeat measurements, and check the machine's load
-  before trusting a surprising number.
+- The machine is shared: other work can take CPU and GPU at any moment. To compare
+  versions while doing performance work, count the work instead of timing it: `--work`
+  reports a frame's draws, triangles, shader runs, GPU memory and physics bodies, exactly the
+  same every run whatever the machine is doing. Time frames only to learn what an amount of
+  work costs on the floor, or to judge an island done: then measure the app's own work,
+  repeat measurements, and check the machine's load before trusting a surprising number.
 - The setup changes: before measuring or judging frame rates, check what it is right now
   (which screen and its refresh rate, whether the eGPU is connected, whether it's on
   battery) rather than assuming the desk. Battery is a sometimes setup, not the floor:
@@ -138,7 +141,9 @@ engine; the engine never uses an island; islands never use each other. CMake enf
   <slug>` uploads them to R2 and writes the `downloads.toml` that lists them, which git keeps.
   The dev build uses the folder when it's there, so the island works before any upload.
 - Check your own work without the owner looking: `--headless` renders a frame to a PNG
-  (`--stats`, `--debug-menu` and `--time` add the overlay, the menu and frame timings).
+  (`--stats`, `--debug-menu` and `--time` add the overlay, the menu and frame timings, and
+  `--work` the frame's work). An island with randomness needs a fixed seed through `--tune`
+  for its counts to repeat, as the asteroid's `rock.seed` does.
 - When motion is the question, show the owner a video, not stills: `--record <seconds>` writes
   an MP4 (24 FPS by default, through ffmpeg), `--script` plays input from a file by action name,
   and `--tune key=value` overrides tuning, so versions of one moment can be recorded and put

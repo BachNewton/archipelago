@@ -75,6 +75,13 @@ struct Pose {
 // every time it runs the same steps.
 class World {
  public:
+  // How many bodies it holds, and how many of them are awake: sleeping bodies cost nothing to
+  // step, so awake ones are its work.
+  struct Counts {
+    std::uint32_t bodies = 0;
+    std::uint32_t awake = 0;
+  };
+
   World();
   ~World();
   World(const World&) = delete;
@@ -109,6 +116,7 @@ class World {
   void step(float seconds);
   void setGravity(glm::vec3 gravity);
   glm::vec3 gravity() const;
+  Counts counts() const;
   // How far the frame being shown is from the previous step to the latest one, from 0 to 1.
   // The engine sets it every frame.
   void setBlend(float blend);

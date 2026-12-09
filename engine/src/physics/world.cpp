@@ -292,6 +292,10 @@ glm::vec3 World::gravity() const {
   return glm::vec3(g.GetX(), g.GetY(), g.GetZ());
 }
 
+World::Counts World::counts() const {
+  return {impl_->system.GetNumBodies(), impl_->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)};
+}
+
 void World::setBlend(float blend) { impl_->blend = std::clamp(blend, 0.0f, 1.0f); }
 
 }  // namespace archipelago::physics

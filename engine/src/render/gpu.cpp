@@ -207,6 +207,10 @@ void Gpu::createDevice(VkSurfaceKHR surface) {
     enable.features.samplerAnisotropy = VK_TRUE;
     anisotropy_ = std::min(8.0f, properties.properties.limits.maxSamplerAnisotropy);
   }
+  if (available.pipelineStatisticsQuery) {
+    enable.features.pipelineStatisticsQuery = VK_TRUE;
+    countsShaderRuns_ = true;
+  }
 
   std::vector<const char*> extensions;
   if (surface) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <tuple>
 
@@ -72,6 +73,10 @@ MaterialConstants constantsOf(const Material& material) {
 }
 
 constexpr std::uint32_t kMaterialsPerPool = 64;
+
+// What a pass's query counts, in this order: the vertex shader's runs, then the pixel shader's.
+constexpr VkQueryPipelineStatisticFlags kShaderRuns =
+    VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
 
 // A picture of one texel, for what a material leaves out.
 std::shared_ptr<const Texture> onePixel(glm::u8vec4 rgba, bool color) {
@@ -198,6 +203,13 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   createLitPipelines(shaderCode("lit"));
   createSkyPipeline(shaderCode("sky"));
   createTargets();
+  if (gpu_.countsShaderRuns()) {
+    VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    queryInfo.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
+    queryInfo.queryCount = static_cast<std::uint32_t>(Work{}.passes.size());
+    queryInfo.pipelineStatistics = kShaderRuns;
+    check(vkCreateQueryPool(gpu_.device(), &queryInfo, nullptr, &workQueries_), "Creating the work queries");
+  }
 }
 
 Renderer::~Renderer() {
@@ -215,6 +227,7 @@ Renderer::~Renderer() {
     release(old);
   }
   VkDevice device = gpu_.device();
+  if (workQueries_) vkDestroyQueryPool(device, workQueries_, nullptr);
   destroyImage(gpu_, shadowMap_);
   destroyImage(gpu_, rockNoise_);
   for (VkSampler sampler : {shadowSampler_, rockSampler_, materialSampler_}) {
@@ -682,7 +695,11 @@ const Renderer::GpuTexture& Renderer::gpuTexture(VkCommandBuffer commands, const
     found = textures_.end();
   }
   if (found == textures_.end()) {
-    found = textures_.emplace(texture.get(), GpuTexture{texture, upload(commands, *texture)}).first;
+    GpuTexture copy{texture, upload(commands, *texture)};
+    VmaAllocationInfo info;
+    vmaGetAllocationInfo(gpu_.allocator(), copy.image.allocation, &info);
+    copy.bytes = info.size;
+    found = textures_.emplace(texture.get(), std::move(copy)).first;
   }
   return found->second;
 }
@@ -811,6 +828,18 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
   ++recordings_;
   retireUnused();
+  // Counting this frame's work: each pass's shader runs are a query of their own.
+  Work* work = counting_;
+  bool queries = work && workQueries_;
+  if (queries) vkCmdResetQueryPool(commands, workQueries_, 0, static_cast<std::uint32_t>(work->passes.size()));
+  auto beginPass = [&](std::size_t pass) {
+    if (!work) return;
+    work->passes[pass].happened = true;
+    if (queries) vkCmdBeginQuery(commands, workQueries_, static_cast<std::uint32_t>(pass), 0);
+  };
+  auto endPass = [&](std::size_t pass) {
+    if (queries) vkCmdEndQuery(commands, workQueries_, static_cast<std::uint32_t>(pass));
+  };
 
   // This frame's instances, grouped by mesh and material: the boxes first, then the models drawn
   // with each mesh and material together. Any new textures are copied to the GPU on the way.
@@ -834,8 +863,13 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   for (const Model& model : scene.models) {
     if (model.mesh && !model.mesh->indices.empty()) models.push_back(&model);
   }
+  // Batches come in the order the scene first lists their mesh and material, so the same scene
+  // is drawn in the same order every run (memory addresses differ from run to run), and what's
+  // listed first is drawn first.
   auto sameBatch = [](const Model* model) { return std::tuple(model->material.get(), model->mesh.get()); };
-  std::ranges::stable_sort(models, {}, sameBatch);
+  std::map<std::tuple<const Material*, const Mesh*>, std::size_t> firstListed;
+  for (const Model* model : models) firstListed.try_emplace(sameBatch(model), firstListed.size());
+  std::ranges::stable_sort(models, {}, [&](const Model* model) { return firstListed.at(sameBatch(model)); });
   for (std::size_t i = 0; i < models.size();) {
     std::size_t end = i;
     while (end < models.size() && sameBatch(models[end]) == sameBatch(models[i])) ++end;
@@ -846,9 +880,17 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
 
   // Draws every batch with `pipeline`, or `cutoutPipeline` for those whose material is cut out.
-  auto drawBatches = [&](VkPipeline pipeline, VkPipeline cutoutPipeline, VkDescriptorSet frameSet, const GpuBuffer& instances) {
+  auto drawBatches = [&](VkPipeline pipeline, VkPipeline cutoutPipeline, VkDescriptorSet frameSet, const GpuBuffer& instances,
+                         std::size_t pass) {
     VkPipeline bound = VK_NULL_HANDLE;
+    beginPass(pass);
     for (const Batch& batch : batches) {
+      if (work) {
+        Work::Pass& counted = work->passes[pass];
+        counted.draws += 1;
+        counted.shapes += batch.count;
+        counted.triangles += std::uint64_t{batch.mesh->indexCount / 3} * batch.count;
+      }
       VkPipeline wanted = batch.constants.settings.x > 0.5f ? cutoutPipeline : pipeline;
       if (wanted != bound) {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
@@ -866,6 +908,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
       vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
       vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
     }
+    endPass(pass);
   };
 
   // Growing the buffer when the scene outgrows it.
@@ -938,7 +981,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     VkRect2D shadowScissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
     vkCmdSetViewport(commands, 0, 1, &shadowViewport);
     vkCmdSetScissor(commands, 0, 1, &shadowScissor);
-    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances);
+    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances, 0);
     vkCmdEndRendering(commands);
     imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -999,7 +1042,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
 
-  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances);
+  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances, 1);
 
   // The sky last, so it's shaded only where nothing else was drawn.
   SkyPushConstants sky{glm::vec4(scene.stars ? 1.0f : 0.0f, scene.camera.verticalFov / static_cast<float>(std::max(1u, size_.height)),
@@ -1007,7 +1050,14 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyLayout_, 0, 1, &frameSet, 0, nullptr);
   vkCmdPushConstants(commands, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
+  beginPass(2);
   vkCmdDraw(commands, 3, 1, 0, 0);
+  endPass(2);
+  if (work) {
+    work->passes[2].draws = 1;
+    work->passes[2].shapes = 1;
+    work->passes[2].triangles = 1;
+  }
 
   vkCmdEndRendering(commands);
 
@@ -1029,7 +1079,9 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     vkCmdBeginRendering(commands, &overlayRendering);
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
+    beginPass(3);
     overlay(commands);
+    endPass(3);
     vkCmdEndRendering(commands);
   }
 
@@ -1059,8 +1111,28 @@ Pixels Renderer::capture(const Scene& scene, const Overlay& overlay) {
   return pixels;
 }
 
-void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay) {
+void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay, Work* work) {
+  if (work) *work = {};
+  if (mode_ == Mode::Scene) counting_ = work;
   gpu_.submitAndWait([&](VkCommandBuffer commands) { record(commands, 0, scene, overlay); });
+  if (!counting_) return;
+  counting_ = nullptr;
+  work->shaderRunsCounted = workQueries_ != VK_NULL_HANDLE;
+  for (std::size_t i = 0; i < work->passes.size() && workQueries_; ++i) {
+    Work::Pass& pass = work->passes[i];
+    if (!pass.happened) continue;
+    std::uint64_t runs[2];
+    check(vkGetQueryPoolResults(gpu_.device(), workQueries_, static_cast<std::uint32_t>(i), 1, sizeof(runs), runs, sizeof(runs),
+                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+          "Reading the frame's work");
+    pass.vertexRuns = runs[0];
+    pass.pixelRuns = runs[1];
+  }
+  for (const auto& [key, texture] : textures_) work->textureBytes += texture.bytes;
+  for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.vertices.size + mesh.indices.size;
+  VmaTotalStatistics statistics;
+  vmaCalculateStatistics(gpu_.allocator(), &statistics);
+  work->gpuBytes = statistics.total.statistics.allocationBytes;
 }
 
 }  // namespace archipelago::render

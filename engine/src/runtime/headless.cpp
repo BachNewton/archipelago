@@ -18,13 +18,55 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <optional>
+#include <string>
 #include <stdexcept>
 #include <memory>
 #include <thread>
 #include <vector>
 
 namespace archipelago {
+namespace {
+
+// A count with its thousands apart: 1,234,567.
+std::string grouped(std::uint64_t value) {
+  std::string digits = std::to_string(value);
+  for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) digits.insert(static_cast<std::size_t>(at), ",");
+  return digits;
+}
+
+std::string megabytes(std::uint64_t bytes) { return std::format("{:.1f} MB", static_cast<double>(bytes) / (1024.0 * 1024.0)); }
+
+void reportWork(const render::Renderer::Work& work, const physics::World::Counts& physics, const HeadlessOptions& options,
+                const std::string& gpu) {
+  double pixels = static_cast<double>(options.width) * options.height;
+  log::info("Work for frame {} at {}x{}, on {}:", options.frames, options.width, options.height, gpu);
+  log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9}", "pass", "draws", "shapes", "triangles", "vertex runs", "pixel runs",
+            "per pixel");
+  for (std::size_t i = 0; i < work.passes.size(); ++i) {
+    const render::Renderer::Work::Pass& pass = work.passes[i];
+    if (!pass.happened) {
+      log::info("  {:<10} {:>6}", pass.name, "none");
+      continue;
+    }
+    // The interface draws itself, so only its shader runs are counted; shadows' pixels are the
+    // shadow map's, not the picture's.
+    bool interface = i == 3;
+    bool shadows = i == 0;
+    bool runs = work.shaderRunsCounted;
+    log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9}", pass.name, interface ? "-" : grouped(pass.draws),
+              interface ? "-" : grouped(pass.shapes), interface ? "-" : grouped(pass.triangles), runs ? grouped(pass.vertexRuns) : "-",
+              runs ? grouped(pass.pixelRuns) : "-",
+              runs && !shadows ? std::format("{:.2f}", static_cast<double>(pass.pixelRuns) / pixels) : "");
+  }
+  if (!work.shaderRunsCounted) log::info("  (this GPU can't count shader runs)");
+  log::info("  GPU memory: {} in use; textures {}, meshes {}", megabytes(work.gpuBytes), megabytes(work.textureBytes),
+            megabytes(work.meshBytes));
+  log::info("  Physics: {} bodies, {} awake", grouped(physics.bodies), grouped(physics.awake));
+}
+
+}  // namespace
 
 int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   render::Gpu gpu({.validation = options.graphics.validation, .preferredGpu = options.graphics.gpu});
@@ -154,6 +196,13 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     render::Pixels pixels = renderer.capture(scene, drawUi);
     render::writePng(options.output, pixels);
     log::info("Rendered frame {} ({}x{}) to {}", options.frames, options.width, options.height, options.output.string());
+    if (options.countWork) {
+      // Drawn again to be counted, now that its textures and meshes are on the GPU.
+      render::Renderer::Work work;
+      ++frameNumber;
+      renderer.drawAndWait(scene, drawUi, &work);
+      reportWork(work, world.counts(), options, gpu.name());
+    }
   }
 
   debugMenu.reset();

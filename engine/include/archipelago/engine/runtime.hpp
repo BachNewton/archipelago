@@ -45,6 +45,10 @@ struct HeadlessOptions {
   int timedFrames = 0;
   bool showStats = false;      // draw the stats overlay, fed with the timed frames if any
   bool showDebugMenu = false;  // draw the debug menu, open
+  // Also reports the work the pictured frame asks for, counted rather than timed: draws, shapes,
+  // triangles and shader runs for each pass, GPU memory, and physics bodies. The same frame counts
+  // the same every run, however busy the machine is, so versions can be compared without timing.
+  bool countWork = false;
   // When above zero, records this many seconds to a video at `output` instead of one picture,
   // starting after the simulated frames, at this many frames a second.
   double recordSeconds = 0.0;

@@ -42,6 +42,8 @@ class Gpu {
   bool validating() const { return validating_; }
   // How much textures seen at a slant are sharpened (anisotropic filtering); 1 when the GPU can't.
   float anisotropy() const { return anisotropy_; }
+  // Whether the GPU can count how often each shader runs (pipeline statistics queries).
+  bool countsShaderRuns() const { return countsShaderRuns_; }
   std::uint32_t validationErrors() const { return validationErrors_.load(); }
 
   // Records commands with `record`, runs them and waits for them to finish.
@@ -62,6 +64,7 @@ class Gpu {
   std::optional<std::array<std::uint8_t, 8>> luid_;
   bool validating_ = false;
   float anisotropy_ = 1.0f;
+  bool countsShaderRuns_ = false;
   std::atomic<std::uint32_t> validationErrors_{0};
 };
 
