@@ -32,19 +32,21 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
 - Light: the scene is drawn into a picture whose light can be brighter than a screen shows,
   then finished onto the screen. A plain sky (`Sky::Plain`) shows colors as they are, 1 being
   full brightness, as most islands use. An atmosphere (`Sky::Atmosphere`) is Earth's air after
-  Hillaire's 2020 method: its light is real light in lux and candela, from the sun and moon
-  where the scene puts them; the GPU works out the sky, the light on the ground and the haze
-  from them each frame (`atmosphere.slang`), and an exposure that adapts over about a second
-  as eyes do, from noon to a dark night, settling at once on an island's first frame so a
-  single headless frame is right. Highlights roll off with Khronos' PBR Neutral, which keeps
-  colors true up to near full brightness: the owner chose it over AgX and ACES for Skerry's
-  sunsets. Dark scenes are seen as by night vision, colors fading to a cool grey. A night has
-  a few times the real sky's own glow, so a moonless one still shows the land against the
-  horizon.
+  Hillaire's 2020 method: its light is real light in lux and candela, from the sun where the
+  scene puts it; the GPU works out the sky, the light on the ground and the haze from it each
+  frame (`atmosphere.slang`), and an exposure that adapts over about a second as eyes do, from
+  noon to a dark night, settling at once on an island's first frame so a single headless frame
+  is right. The exposure is measured from the brighter part of the picture, as eyes look at
+  what's lit: at dusk the sky keeps its deep colors and the land under it goes dark. There's no
+  moon: the owner set it aside as a problem of its own. Highlights roll off with Khronos' PBR
+  Neutral, which keeps colors true up to near full brightness: the owner chose it over AgX and
+  ACES for Skerry's sunsets. Dark scenes are seen as by night vision, colors fading to a cool grey, except where
+  the light is bright enough to see in color, as a dawn glow is. A night has a few times the
+  real sky's own glow, so it still shows the land against the horizon.
 - Water (`Scene::water`): a level surface to the horizon, on rings of mesh that follow the
   camera, finest near it, raised into Gerstner waves the wind sets; finer ripples only shade
   it, and fade into roughness as they shrink below a pixel, so far water spreads glints wide
-  rather than shimmering. It reflects the sky by Fresnel, glints the sun and moon, and absorbs
+  rather than shimmering. It reflects the sky by Fresnel, glints the sun, and absorbs
   and scatters by color, blending over what was drawn beneath it with two outputs (dual-source
   blending): its own light, added, and how much of the bottom still shows, multiplied. A
   height map of the ground gives its depth everywhere, which colors it, calms waves over the

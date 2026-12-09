@@ -73,9 +73,6 @@ class Renderer {
     float texel;                 // one texel's width, in meters
   };
   static ShadowArea shadowArea(const Scene& scene, float aspect);
-  // Toward what casts the shadows: the sun, or with an atmosphere, the moon while the sun is down
-  // and the moon up.
-  static glm::vec3 shadowCaster(const Scene& scene);
 
   // Replaces one of the scene's shaders ("lit", "sky", "water", "atmosphere" or "finish") with a
   // recompiled one. Waits for the GPU to be idle.

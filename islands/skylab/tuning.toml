@@ -1,10 +1,9 @@
 # Sky Lab's tuning values. Saving this file changes them in the running app.
 
 [camera]
-turn_speed = 1.8          # radians a second, from the keys
-stick_turn_speed = 2.4    # radians a second, from a stick at full tilt
-mouse_turn = 0.005        # radians per pixel the mouse moves
-zoom_speed = 14.0         # meters a second, from keys and triggers
+mouse_turn = 0.004        # radians per pixel the mouse moves, with the right button held
+key_turn_speed = 1.5      # radians a second, from the keys
+stick_turn_speed = 2.0    # radians a second, from a stick at full tilt
 
 [clock]
 year = 2026

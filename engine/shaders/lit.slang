@@ -1,6 +1,6 @@
 // Draws lit shapes: a sun, a sky-and-ground ambient light, point lights, a checker pattern on
 // checkered surfaces, bumps and mottling on rock, and distance haze that fades into the sky. With
-// an atmosphere, the light is real light: the sun and moon through the air, the sky's light, and
+// an atmosphere, the light is real light: the sun through the air, the sky's light, and
 // the air's haze between a shape and the camera. Surfaces reflect it as physically based materials
 // do (brdf.slang): their pictures color them, tilt them with a normal map, make them rough or
 // polished, metal or not, darken the crevices the sky can't reach, raise them in relief, and cut
@@ -419,18 +419,15 @@ float facingLight(float3 normal, float3 surface, float3 toward) {
 
 // The light a surface sends toward the camera. With an atmosphere, the GPU's light for the frame,
 // in lux; without, the scene's own, scaled to the same model so a plain sky's colors come out as
-// they are. The sun and the moon (one of them casting shadows) light it and glint in it; the sky
+// they are. The sun lights it, casting shadows, and glints in it; the sky
 // above and the ground below light it from every side, less in its crevices, and the sky shows in
 // it, sharply in a polished surface and blurred in a rough one; point lights add their own.
 float3 lightSurface(VertexOutput input, Surfacing s, float3 base, float3 surface, float3 toCamera) {
     bool air = hasAtmosphere(frame);
     Lighting light = lighting[0];
     float3 toSun = normalize(frame.sunDirection.xyz);
-    float3 toMoon = normalize(frame.moonDirection.xyz);
     float shadow = sunlight(input.worldPosition, surface);
-    bool moonShadows = air && frame.skySettings.y > 0.5;
-    float3 sun = (air ? light.sun.rgb : frame.sunColor.rgb * kPi) * (moonShadows ? 1.0 : shadow);
-    float3 moon = air ? light.moon.rgb * (moonShadows ? shadow : 1.0) : 0.0;
+    float3 sun = (air ? light.sun.rgb : frame.sunColor.rgb * kPi) * shadow;
     float3 above = air ? light.skyAbove.rgb : frame.ambientAbove.rgb * kPi;
     float3 below = air ? light.skyBelow.rgb : frame.ambientBelow.rgb * kPi;
 
@@ -438,11 +435,10 @@ float3 lightSurface(VertexOutput input, Surfacing s, float3 base, float3 surface
     float3 diffuse = base * (1.0 - s.metalness);
     float3 f0 = lerp(0.04, base, s.metalness);
     float3 irradiance = lerp(below, above, 0.5 + 0.5 * normal.y) * s.occlusion;
-    float sunFacing = facingLight(normal, surface, toSun), moonFacing = facingLight(normal, surface, toMoon);
-    irradiance += sun * sunFacing + moon * moonFacing;
+    float sunFacing = facingLight(normal, surface, toSun);
+    irradiance += sun * sunFacing;
     float3 color = 0.0;
     if (sunFacing > 0.0) color += specular(normal, toCamera, toSun, s.roughness, f0, sun) * saturate(dot(surface, toSun) * 8.0);
-    if (moonFacing > 0.0) color += specular(normal, toCamera, toMoon, s.roughness, f0, moon) * saturate(dot(surface, toMoon) * 8.0);
     uint lightCount = uint(frame.lightCount.x);
     for (uint i = 0; i < lightCount; ++i) {
         float3 toLight = frame.lights[i].positionRadius.xyz - input.worldPosition;

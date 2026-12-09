@@ -47,9 +47,7 @@ struct FrameData {
   Light lights[Scene::kMaxLights];
   glm::vec4 shadowMatrix[4];  // columns
   glm::vec4 shadowSettings;
-  glm::vec4 skySettings;  // x: 1 with an atmosphere; y: 1 when the moon casts the shadows
-  glm::vec4 moonDirection;
-  glm::vec4 moonColor;
+  glm::vec4 skySettings;  // x: 1 with an atmosphere
   glm::vec4 starRotation[3];  // columns
 };
 
@@ -171,12 +169,6 @@ void flush(Gpu& gpu, const GpuBuffer& buffer) { vmaFlushAllocation(gpu.allocator
 
 }  // namespace
 
-glm::vec3 Renderer::shadowCaster(const Scene& scene) {
-  glm::vec3 sun = glm::normalize(scene.sunDirection);
-  if (scene.sky == Sky::Atmosphere && sun.y < -0.01f && scene.moonDirection.y > 0.0f) return glm::normalize(scene.moonDirection);
-  return sun;
-}
-
 Renderer::ShadowArea Renderer::shadowArea(const Scene& scene, float aspect) {
   const Camera& camera = scene.camera;
   glm::vec3 forward = glm::normalize(camera.target - camera.position);
@@ -189,7 +181,7 @@ Renderer::ShadowArea Renderer::shadowArea(const Scene& scene, float aspect) {
   ShadowArea area;
   area.halfSize = std::sqrt(distance * distance * 0.25f + halfWidth * halfWidth + halfHeight * halfHeight);
   area.texel = 2.0f * area.halfSize / static_cast<float>(kShadowMapSize);
-  area.toSun = shadowCaster(scene);
+  area.toSun = glm::normalize(scene.sunDirection);
   glm::vec3 helper = std::abs(area.toSun.y) < 0.95f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
   area.right = glm::normalize(glm::cross(helper, area.toSun));
   area.up = glm::cross(area.toSun, area.right);
@@ -1065,11 +1057,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     data.lights[i] = {glm::vec4(light.position, std::max(light.radius, 1e-3f)), glm::vec4(light.color, 0.0f)};
   }
   bool atmosphere = scene.sky == Sky::Atmosphere;
-  glm::vec3 caster = shadowCaster(scene);
-  bool moonShadows = atmosphere && caster != glm::normalize(scene.sunDirection);
-  data.skySettings = glm::vec4(atmosphere ? 1.0f : 0.0f, moonShadows ? 1.0f : 0.0f, 0.0f, 0.0f);
-  data.moonDirection = glm::vec4(glm::normalize(scene.moonDirection), 0.0f);
-  data.moonColor = glm::vec4(scene.moonColor, 0.0f);
+  data.skySettings = glm::vec4(atmosphere ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
   for (int c = 0; c < 3; ++c) data.starRotation[c] = glm::vec4(scene.starRotation[c], 0.0f);
   bool shadows = scene.shadows && !batches.empty();
   if (shadows) {
@@ -1091,8 +1079,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   Finish::Constants finishing{glm::vec4(atmosphere ? 1.0f : 0.0f, 0.0f, static_cast<float>(recordings_ % 1024), 0.0f),
                               glm::vec4(0.0f, settle ? 1.0f : 0.0f, frameSeconds_, scene.exposureCompensation)};
   if (atmosphere) {
-    Atmosphere::Settings air{glm::vec4(glm::normalize(scene.sunDirection), 0.0f), glm::vec4(scene.sunColor, 0.0f),
-                             glm::vec4(glm::normalize(scene.moonDirection), 0.0f), glm::vec4(scene.moonColor, 0.0f), finishing.exposure};
+    Atmosphere::Settings air{glm::vec4(glm::normalize(scene.sunDirection), 0.0f), glm::vec4(scene.sunColor, 0.0f), finishing.exposure};
     air.settings.x = scene.camera.position.y;
     atmosphere_->record(commands, air);
   }

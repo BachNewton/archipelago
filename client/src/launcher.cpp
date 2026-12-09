@@ -29,7 +29,7 @@ constexpr const char* kDocument = R"(
 <head>
 <style>
 body { width: 100%; height: 100%; color: #e8edf2; }
-#panel { position: absolute; left: 8%; top: 18%; width: 520dp; padding: 24dp 28dp; }
+#panel { position: absolute; left: 3%; top: 4%; width: 520dp; padding: 24dp 28dp; }
 #heading { display: flex; flex-direction: row; align-items: center; margin-bottom: 20dp; }
 #logo { width: 72dp; height: 72dp; margin-right: 18dp; flex-shrink: 0; }
 #title { font-size: 34dp; font-weight: bold; color: #ffffff; }

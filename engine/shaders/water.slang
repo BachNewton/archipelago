@@ -1,6 +1,6 @@
 // Draws water: a level surface around the camera, raised into waves by the wind, over everything
-// else drawn. It reflects the sky, more at a glancing angle (Fresnel), and the sun and moon glint
-// in it; light going in is absorbed and scattered, so what's under it shows through the shallows,
+// else drawn. It reflects the sky, more at a glancing angle (Fresnel), and the sun glints in it;
+// light going in is absorbed and scattered, so what's under it shows through the shallows,
 // dimmed by color, and fades with depth into the water's own color. Where the water is only a few
 // centimeters deep, along the shore, it foams.
 //
@@ -142,12 +142,9 @@ FragmentOutput fragmentMain(VertexOutput input) {
     bool air = hasAtmosphere(frame);
     Lighting light = lighting[0];
     float3 sun = air ? light.sun.rgb : frame.sunColor.rgb * kPi;
-    float3 moon = air ? light.moon.rgb : 0.0;
     float3 skyAbove = air ? light.skyAbove.rgb : frame.ambientAbove.rgb * kPi;
     float exposure = air ? light.exposure.x : 1.0;
     float3 toSun = normalize(frame.sunDirection.xyz);
-    float3 toMoon = normalize(frame.moonDirection.xyz);
-    bool moonShadows = frame.skySettings.y > 0.5;
     float shade = shadowAt(shadowMap, frame, input.world, float3(0.0, 1.0, 0.0));
 
     // The sky, reflected; a wave can't reflect what's below the horizon, so a reflection that dips
@@ -158,8 +155,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 sky = air ? skyView.SampleLevel(skyViewUv(reflected), 0.0).rgb : frame.skyColor.rgb;
     float reflectance = fresnel(dot(normal, toCamera));
     float3 color = sky * reflectance;
-    color += glint(normal, toCamera, toSun, roughness, sun * (moonShadows ? 1.0 : shade));
-    color += glint(normal, toCamera, toMoon, roughness, moon * (moonShadows ? shade : 1.0));
+    color += glint(normal, toCamera, toSun, roughness, sun * shade);
 
     // The water itself: light going in is scattered back out by what's suspended in it, and what
     // shows from below is dimmed both on the way down to it and on the way back up. Seen at an
@@ -169,7 +165,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float path = max(depth, 0.0) / max(bend, 0.15);
     float3 down = exp(-extinction * max(depth, 0.0));
     float3 up = exp(-extinction * path);
-    float3 entering = (sun * max(toSun.y, 0.0) * (moonShadows ? 1.0 : shade) + moon * max(toMoon.y, 0.0) + skyAbove) * (1.0 - 0.06);
+    float3 entering = (sun * max(toSun.y, 0.0) * shade + skyAbove) * (1.0 - 0.06);
     float3 body = water.scattering.rgb / extinction * (1.0 - up) * entering / kPi * 0.33;
     color += body * (1.0 - reflectance);
     float3 through = down * up * (1.0 - reflectance);
@@ -183,7 +179,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
                + noise(input.rest * 17.0 - time * 0.35) * 0.45;
     float crest = smoothstep(0.55, 0.85, sharpening);
     float foam = saturate(smoothstep(0.72, 0.9, lace) * edge * 0.7 + crest * lace);
-    float3 foamLight = 0.75 * (sun * max(toSun.y, 0.0) * (moonShadows ? 1.0 : shade) + moon * max(toMoon.y, 0.0) + skyAbove) / kPi;
+    float3 foamLight = 0.75 * (sun * max(toSun.y, 0.0) * shade + skyAbove) / kPi;
     color = lerp(color, foamLight, foam);
     through *= 1.0 - foam;
 

@@ -15,7 +15,7 @@ constexpr VkExtent2D kSkyViewSize{384, 216};
 // Matches Lighting in air.slang.
 struct Lighting {
   glm::vec4 exposure{1.0f, 1.0f, 1.0f, 0.0f};
-  glm::vec4 sun{0.0f}, moon{0.0f}, skyAbove{0.0f}, skyBelow{0.0f};
+  glm::vec4 sun{0.0f}, skyAbove{0.0f}, skyBelow{0.0f};
 };
 
 std::uint32_t groups(std::uint32_t size) { return (size + 7) / 8; }
@@ -27,6 +27,7 @@ Atmosphere::Atmosphere(Gpu& gpu) : gpu_(gpu) {
   constexpr VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   transmittance_ = createImage(gpu_, kFormat, kTransmittanceSize, VK_SAMPLE_COUNT_1_BIT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
   multiple_ = createImage(gpu_, kFormat, kMultipleSize, VK_SAMPLE_COUNT_1_BIT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
+  skyViewRough_ = createImage(gpu_, kFormat, kSkyViewSize, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   skyView_ = createImage(gpu_, kFormat, kSkyViewSize, VK_SAMPLE_COUNT_1_BIT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
 
   VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -43,15 +44,16 @@ Atmosphere::Atmosphere(Gpu& gpu) : gpu_(gpu) {
   std::memcpy(lighting_.mapped, &initial, sizeof(initial));
   vmaFlushAllocation(gpu_.allocator(), lighting_.allocation, 0, VK_WHOLE_SIZE);
 
-  VkDescriptorSetLayoutBinding bindings[7];
+  VkDescriptorSetLayoutBinding bindings[8];
   for (std::uint32_t i = 0; i < 3; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   for (std::uint32_t i = 3; i < 6; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   bindings[6] = {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+  bindings[7] = {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 7;
+  layoutInfo.bindingCount = 8;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout_), "Creating the atmosphere's layout");
-  VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3},
+  VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3},
                                   {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   poolInfo.maxSets = 1;
@@ -66,7 +68,7 @@ Atmosphere::Atmosphere(Gpu& gpu) : gpu_(gpu) {
 
   const GpuImage* images[] = {&transmittance_, &multiple_, &skyView_};
   VkDescriptorImageInfo storage[3], sampled[3];
-  VkWriteDescriptorSet writes[7]{};
+  VkWriteDescriptorSet writes[8]{};
   for (std::uint32_t i = 0; i < 3; ++i) {
     storage[i] = {VK_NULL_HANDLE, images[i]->view, VK_IMAGE_LAYOUT_GENERAL};
     sampled[i] = {sampler_, images[i]->view, VK_IMAGE_LAYOUT_GENERAL};
@@ -76,7 +78,9 @@ Atmosphere::Atmosphere(Gpu& gpu) : gpu_(gpu) {
   }
   VkDescriptorBufferInfo lightingInfo{lighting_.buffer, 0, VK_WHOLE_SIZE};
   writes[6] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, 6, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &lightingInfo, nullptr};
-  vkUpdateDescriptorSets(device, 7, writes, 0, nullptr);
+  VkDescriptorImageInfo roughInfo{VK_NULL_HANDLE, skyViewRough_.view, VK_IMAGE_LAYOUT_GENERAL};
+  writes[7] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, 7, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &roughInfo, nullptr, nullptr};
+  vkUpdateDescriptorSets(device, 8, writes, 0, nullptr);
 
   VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Settings)};
   VkPipelineLayoutCreateInfo pipelineLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -99,6 +103,7 @@ Atmosphere::~Atmosphere() {
   destroyBuffer(gpu_, lighting_);
   destroyImage(gpu_, transmittance_);
   destroyImage(gpu_, multiple_);
+  destroyImage(gpu_, skyViewRough_);
   destroyImage(gpu_, skyView_);
 }
 
@@ -106,11 +111,12 @@ void Atmosphere::createPipelines(std::span<const std::uint32_t> spirv) {
   transmittancePipeline_ = createComputePipeline(gpu_, spirv, "transmittanceMain", pipelineLayout_);
   multiplePipeline_ = createComputePipeline(gpu_, spirv, "multipleMain", pipelineLayout_);
   skyViewPipeline_ = createComputePipeline(gpu_, spirv, "skyViewMain", pipelineLayout_);
+  skyViewSmoothPipeline_ = createComputePipeline(gpu_, spirv, "skyViewSmoothMain", pipelineLayout_);
   skyLightPipeline_ = createComputePipeline(gpu_, spirv, "skyLightMain", pipelineLayout_);
 }
 
 void Atmosphere::destroyPipelines() {
-  for (VkPipeline* pipeline : {&transmittancePipeline_, &multiplePipeline_, &skyViewPipeline_, &skyLightPipeline_}) {
+  for (VkPipeline* pipeline : {&transmittancePipeline_, &multiplePipeline_, &skyViewPipeline_, &skyViewSmoothPipeline_, &skyLightPipeline_}) {
     if (*pipeline) vkDestroyPipeline(gpu_.device(), *pipeline, nullptr);
     *pipeline = VK_NULL_HANDLE;
   }
@@ -127,7 +133,7 @@ void Atmosphere::reloadShader(std::span<const std::uint32_t> spirv) {
 // much scatters more than once.
 void Atmosphere::computeOnce() {
   gpu_.submitAndWait([&](VkCommandBuffer commands) {
-    for (const GpuImage* image : {&transmittance_, &multiple_, &skyView_}) {
+    for (const GpuImage* image : {&transmittance_, &multiple_, &skyViewRough_, &skyView_}) {
       imageBarrier(commands, image->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -154,6 +160,10 @@ void Atmosphere::record(VkCommandBuffer commands, const Settings& settings) {
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &set_, 0, nullptr);
   vkCmdPushConstants(commands, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(settings), &settings);
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, skyViewPipeline_);
+  vkCmdDispatch(commands, groups(kSkyViewSize.width), groups(kSkyViewSize.height), 1);
+  memoryBarrier(commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, skyViewSmoothPipeline_);
   vkCmdDispatch(commands, groups(kSkyViewSize.width), groups(kSkyViewSize.height), 1);
   memoryBarrier(commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);

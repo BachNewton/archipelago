@@ -5,6 +5,10 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+
+#include <charconv>
+#include <format>
 
 #include <stdexcept>
 #include <string>
@@ -38,12 +42,14 @@ class RmlDocument final : public Document, public Rml::EventListener {
     if (!document_) throw std::runtime_error("A document didn't load; the log says why.");
     document_->AddEventListener(Rml::EventId::Click, this);
     document_->AddEventListener(Rml::EventId::Mouseover, this);
+    document_->AddEventListener(Rml::EventId::Change, this);
     document_->Show();
   }
 
   ~RmlDocument() override {
     document_->RemoveEventListener(Rml::EventId::Click, this);
     document_->RemoveEventListener(Rml::EventId::Mouseover, this);
+    document_->RemoveEventListener(Rml::EventId::Change, this);
     document_->Close();
   }
 
@@ -63,17 +69,46 @@ class RmlDocument final : public Document, public Rml::EventListener {
 
   std::vector<std::string> takeClicks() override { return std::exchange(clicks_, {}); }
   std::vector<std::string> takeHovers() override { return std::exchange(hovers_, {}); }
+  std::vector<std::string> takeChanges() override { return std::exchange(changes_, {}); }
+
+  float value(std::string_view id) override {
+    auto* input = dynamic_cast<Rml::ElementFormControlInput*>(document_->GetElementById(std::string(id)));
+    if (!input) return 0.0f;
+    Rml::String text = input->GetValue();
+    float value = 0.0f;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+  }
+
+  void setValue(std::string_view id, float value) override {
+    auto* input = dynamic_cast<Rml::ElementFormControlInput*>(document_->GetElementById(std::string(id)));
+    if (!input) return;
+    std::string text = std::format("{}", value);
+    if (input->GetValue() == text) return;
+    settingValue_ = true;
+    input->SetValue(text);
+    settingValue_ = false;
+  }
 
   void ProcessEvent(Rml::Event& event) override {
     std::string id = nearestId(event.GetTargetElement());
     if (id.empty()) return;
-    (event.GetId() == Rml::EventId::Click ? clicks_ : hovers_).push_back(std::move(id));
+    switch (event.GetId()) {
+      case Rml::EventId::Click: clicks_.push_back(std::move(id)); break;
+      case Rml::EventId::Mouseover: hovers_.push_back(std::move(id)); break;
+      case Rml::EventId::Change:
+        if (!settingValue_) changes_.push_back(std::move(id));
+        break;
+      default: break;
+    }
   }
 
  private:
   Rml::ElementDocument* document_ = nullptr;
   std::vector<std::string> clicks_;
   std::vector<std::string> hovers_;
+  std::vector<std::string> changes_;
+  bool settingValue_ = false;
 };
 
 }  // namespace

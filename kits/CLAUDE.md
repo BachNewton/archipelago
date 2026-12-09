@@ -12,4 +12,6 @@ island needs to run, or what can't be done outside the engine, belongs in the en
 A kit uses the engine and other kits, never an island, and the engine never uses a kit.
 
 - `orbit_camera`: a camera circling a point, turned by the mouse, keys or a stick, and zoomed.
-- `sky_clock`: the sun, moon and stars for a place on Earth and a moment, with a clock that runs.
+- `look_camera`: a camera turning in place, as a person looks around, by the mouse, keys or a
+  stick; the island places it, standing still or flying.
+- `sky_clock`: the sun and stars for a place on Earth and a moment, with a clock that runs.

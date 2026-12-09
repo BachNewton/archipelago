@@ -1,13 +1,15 @@
 // A tool for the sky alone: a plain grey floor under the open sky, through a day and night off
-// Helsinki, the camera circling a point on the floor and the clock run forward or back by hand.
+// Helsinki, seen standing on the floor and looking around, with the clock set by hand.
 
 #include <archipelago/engine/island.hpp>
-#include <archipelago/kits/orbit_camera.hpp>
+#include <archipelago/kits/look_camera.hpp>
 #include <archipelago/kits/sky_clock.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <memory>
+#include <string>
 
 namespace archipelago::skylab {
 namespace {
@@ -22,22 +24,37 @@ body { width: 100%; height: 100%; font-size: 13dp; pointer-events: none; }
 #panel { position: absolute; left: 16dp; top: 16dp; padding: 10dp 14dp; background-color: #10151ce0; color: #e8eef5; }
 #title { font-weight: bold; margin-bottom: 6dp; }
 #time { font-size: 22dp; font-weight: bold; }
-#state { color: #a9b6c4; }
+#date, #place { color: #c8d2dc; }
+#state { color: #a9b6c4; margin-top: 4dp; }
 #hint { position: absolute; left: 0; right: 0; bottom: 18dp; text-align: center; color: #8893a0; }
+#timeline { position: absolute; left: 15%; right: 15%; bottom: 46dp; padding: 8dp 14dp 6dp; background-color: #10151cc0; pointer-events: auto; }
+input.range { display: block; width: 100%; height: 22dp; }
+input.range slidertrack { height: 4dp; margin-top: 9dp; background-color: #e8eef540; }
+input.range sliderbar { width: 16dp; height: 16dp; margin-top: 3dp; border-radius: 8dp; background-color: #e8eef5; }
+input.range sliderbar:hover, input.range sliderbar:active { background-color: #ffe29a; }
+input.range sliderarrowdec, input.range sliderarrowinc { width: 0dp; height: 0dp; }
+#hours { display: flex; flex-direction: row; justify-content: space-between; font-size: 11dp; color: #8893a0; }
 </style>
 </head>
 <body>
-<div id="panel"><div id="title">Sky Lab</div><div id="time"></div><div id="state"></div></div>
+<div id="panel"><div id="title">Sky Lab</div><div id="time"></div><div id="date"></div><div id="place"></div><div id="state"></div></div>
+<div id="timeline">
+<input type="range" id="clock" min="0" max="24" step="0.01" value="0"/>
+<div id="hours"><span>00</span><span>03</span><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+</div>
 <div id="hint"></div>
 </body>
 </rml>
 )";
 
+// Skerry's place: the archipelago off Helsinki, on Finnish summer time; north is along -z.
+constexpr kits::SkyClock::Place kPlace{.latitude = 60.15f, .longitude = 24.95f, .utcOffset = 3.0f, .north = {0.0f, 0.0f, -1.0f}};
+constexpr const char* kPlaceName = "off Helsinki";
+
 constexpr char kKeyboardHint[] =
-    "[ and ] to run the clock back and forward · Space to stop or start it · Hold the right mouse button or use WASD to turn · "
-    "Wheel to zoom · Esc to leave";
+    "Drag the time or hold [ and ] · Space to stop or start it · Right mouse button or WASD to look around · Esc to leave";
 constexpr char kControllerHint[] =
-    "LB and RB to run the clock back and forward · A to stop or start it · Right stick to turn · Triggers to zoom · Back to leave";
+    "LB and RB to run the clock back and forward · A to stop or start it · Either stick to look around · Back to leave";
 
 std::shared_ptr<const render::Mesh> square(float size) {
   auto mesh = std::make_shared<render::Mesh>();
@@ -51,9 +68,9 @@ std::shared_ptr<const render::Mesh> square(float size) {
 class SkyLab final : public Island {
  public:
   void start(IslandContext& context) override {
-    camera_.start(context, {.yaw = 0.0f, .pitch = 0.08f, .distance = 6.0f, .minPitch = -0.6f, .maxPitch = 1.45f,
-                            .minDistance = 2.0f, .maxDistance = 60.0f});
-    clock_.start(context, {.north = glm::vec3(0.0f, 0.0f, -1.0f)});
+    // Standing on the floor and turning in place, as a person looks around at the sky.
+    camera_.start(context, {.yaw = 3.14159f, .pitch = 0.12f, .minPitch = -0.8f, .maxPitch = 1.5f, .turnWithMoveKeys = true});
+    clock_.start(context, kPlace);
     Tuning& tuning = context.tuning();
     tuning.bind("scrub.hours_per_second", scrubSpeed_);
     tuning.bind("floor.color", floorColor_);
@@ -72,17 +89,38 @@ class SkyLab final : public Island {
       context.quit();
       return;
     }
-    if (input.pressed(pause_)) paused_ = !paused_;
+    if (input.pressed(pause_)) clock_.setRunning(!clock_.running());
     camera_.update(context);
-    if (!paused_) clock_.update(seconds);
+    clock_.update(seconds);
     if (input.held(forward_)) clock_.scrub(seconds * scrubSpeed_);
     if (input.held(back_)) clock_.scrub(-seconds * scrubSpeed_);
+    for (const std::string& id : panel_->takeChanges()) {
+      if (id == "clock") clock_.setHour(panel_->value("clock"));
+    }
     float hour = clock_.hour();
+    panel_->setValue("clock", std::round(hour * 100.0f) / 100.0f);
     int whole = static_cast<int>(hour);
     int minutes = static_cast<int>((hour - static_cast<float>(whole)) * 60.0f);
     panel_->setText("time", std::format("{:02}:{:02}", whole, minutes));
-    panel_->setText("state", paused_ ? "stopped" : "running, a day in 20 minutes");
+    panel_->setText("date", dateLine());
+    panel_->setText("place", placeLine());
+    panel_->setText("state", clock_.running() ? std::format("running, a day in {:.0f} minutes", clock_.dayMinutes()) : "stopped");
     panel_->setText("hint", input.lastDevice() == Device::Controller ? kControllerHint : kKeyboardHint);
+  }
+
+  // The date and the clock's time zone, such as "25 August 2026, UTC+3".
+  std::string dateLine() const {
+    static constexpr const char* kMonths[] = {"January", "February", "March",     "April",   "May",      "June",
+                                              "July",    "August",   "September", "October", "November", "December"};
+    int month = std::clamp(clock_.month(), 1, 12);
+    return std::format("{} {} {}, UTC{:+g}", clock_.day(), kMonths[month - 1], clock_.year(), clock_.place().utcOffset);
+  }
+
+  // Where the sky is seen from, such as "60.15° N, 24.95° E, off Helsinki".
+  std::string placeLine() const {
+    const kits::SkyClock::Place& place = clock_.place();
+    return std::format("{:.2f}° {}, {:.2f}° {}, {}", std::abs(place.latitude), place.latitude >= 0.0f ? 'N' : 'S',
+                       std::abs(place.longitude), place.longitude >= 0.0f ? 'E' : 'W', kPlaceName);
   }
 
   void draw(IslandContext& context, render::Scene& scene) override {
@@ -95,12 +133,11 @@ class SkyLab final : public Island {
   }
 
  private:
-  kits::OrbitCamera camera_;
+  kits::LookCamera camera_;
   kits::SkyClock clock_;
   std::shared_ptr<const render::Mesh> floor_;
   ui::Document* panel_ = nullptr;
   ButtonAction back_{}, forward_{}, pause_{}, quit_{};
-  bool paused_ = false;
 
   // Tuning: defaults, until tuning.toml says otherwise.
   float scrubSpeed_ = 2.0f;

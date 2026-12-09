@@ -20,40 +20,60 @@ struct FinishConstants {
 };
 [[vk::push_constant]] ConstantBuffer<FinishConstants> constants;
 
-groupshared float logSums[256];
-groupshared float weightSums[256];
+// The measure's histogram: the points' weights, and their weighted logarithms of brightness,
+// by how bright they are, in fixed point so they add up atomically.
+static const uint kBins = 64;
+static const float kLowestLog = -20.0, kHighestLog = 20.0;  // log2 of candela per square meter
+static const float kFixed = 1024.0;
+groupshared uint binWeights[kBins];
+groupshared uint binLogs[kBins];
 
-// The scene's average brightness, from a grid of points across the picture, weighted toward its
-// middle and averaged in logarithms so a bright sun doesn't swamp it; then the exposure moves
-// toward the one that suits it, taking about a second.
+// The scene's brightness, from a grid of points across the picture weighted toward its middle:
+// the average, in logarithms, of its brightest third, less the brightest few points. Eyes look at
+// what's lit: at dusk they see the bright sky in its deep colors and the land under it go dark,
+// rather than opening up for the dark land and washing the sky out; and a small bright light, the
+// sun itself or a lamp, doesn't swamp the rest. The owner chose the brightest third over the
+// brighter half and the whole picture, comparing dusk in Sky Lab. Then the exposure moves toward
+// the one that suits it, taking about a second.
+static const float kFromShare = 0.67, kToShare = 0.98;
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void exposureMain(uint index: SV_GroupIndex) {
     Lighting light = lighting[0];
     float drawnAt = max(light.exposure.x, 1e-12);
+    if (index < kBins) {
+        binWeights[index] = 0;
+        binLogs[index] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
     const uint across = 64, down = 36;
-    float logSum = 0.0, weightSum = 0.0;
     for (uint s = index; s < across * down; s += 256) {
         float2 uv = (float2(s % across, s / across) + 0.5) / float2(across, down);
         float3 color = picture.SampleLevel(uv, 0.0).rgb;
         float luminance = dot(color, kLuminance) / drawnAt;
         float2 fromMiddle = (uv - 0.5) * float2(1.5, 1.0);
         float weight = exp(-dot(fromMiddle, fromMiddle) * 3.0);
-        logSum += log2(max(luminance, 1e-6)) * weight;
-        weightSum += weight;
+        float logLuminance = clamp(log2(max(luminance, 1e-12)), kLowestLog, kHighestLog - 1e-3);
+        uint bin = uint((logLuminance - kLowestLog) / (kHighestLog - kLowestLog) * float(kBins));
+        InterlockedAdd(binWeights[bin], uint(weight * kFixed + 0.5));
+        InterlockedAdd(binLogs[bin], uint(weight * (logLuminance - kLowestLog) * kFixed + 0.5));
     }
-    logSums[index] = logSum;
-    weightSums[index] = weightSum;
     GroupMemoryBarrierWithGroupSync();
-    for (uint stride = 128; stride > 0; stride /= 2) {
-        if (index < stride) {
-            logSums[index] += logSums[index + stride];
-            weightSums[index] += weightSums[index + stride];
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
     if (index != 0) return;
-    float average = exp2(logSums[0] / weightSums[0]);
+    float total = 0.0;
+    for (uint b = 0; b < kBins; ++b) total += float(binWeights[b]);
+    float from = total * kFromShare, to = total * kToShare;
+    float below = 0.0, logSum = 0.0, weightSum = 0.0;
+    for (uint b = 0; b < kBins; ++b) {
+        float weight = float(binWeights[b]);
+        if (weight <= 0.0) continue;
+        // The part of this bin's weight that falls between the two shares.
+        float taken = clamp(min(below + weight, to) - max(below, from), 0.0, weight);
+        logSum += float(binLogs[b]) / weight * taken;
+        weightSum += taken;
+        below += weight;
+    }
+    float average = exp2(logSum / max(weightSum, 1e-6) + kLowestLog);
     float target = targetExposure(average, constants.exposure.w);
     float settle = constants.exposure.y > 0.5 ? 1.0 : 1.0 - exp(-constants.exposure.z / 1.1);
     float adapted = exp2(lerp(log2(max(light.exposure.y, 1e-12)), log2(target), settle));
@@ -100,9 +120,13 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     float3 color = picture.SampleLevel(input.uv, 0.0).rgb;
     if (constants.finish.x < 0.5) return float4(color, 1.0);
     Lighting light = lightingRead[0];
-    color *= light.exposure.y / max(light.exposure.x, 1e-12);
-    // In the dark, colors fade toward a cool grey, as eyes see them.
-    float night = nightVision(light.exposure.z) * 0.75;
+    float drawnAt = max(light.exposure.x, 1e-12);
+    float luminance = dot(color, kLuminance) / drawnAt;
+    color *= light.exposure.y / drawnAt;
+    // In the dark, colors fade toward a cool grey, as eyes see them: by rods, which see no color.
+    // Where the light itself is bright enough for cones, as in a dawn glow on a dark night, its
+    // color stays.
+    float night = min(nightVision(light.exposure.z), nightVision(luminance)) * 0.75;
     color = lerp(color, dot(color, kLuminance) * float3(0.62, 0.78, 1.0) * 1.15, night);
     color = neutral(color);
     // A little noise, a fraction of a step of the screen's 256, so smooth skies don't band.

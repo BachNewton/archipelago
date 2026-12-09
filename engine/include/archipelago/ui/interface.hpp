@@ -25,6 +25,12 @@ class Document {
   // event, the nearest element with an id, from the one under the mouse outwards.
   virtual std::vector<std::string> takeClicks() = 0;
   virtual std::vector<std::string> takeHovers() = 0;
+  // A slider (<input type="range" min="0" max="24" step="0.1"/>) with this id: its value, and
+  // setting it, which doesn't count as a change.
+  virtual float value(std::string_view id) = 0;
+  virtual void setValue(std::string_view id, float value) = 0;
+  // The ids of the sliders the mouse has moved since the previous call.
+  virtual std::vector<std::string> takeChanges() = 0;
 };
 
 class Interface {

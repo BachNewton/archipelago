@@ -5,8 +5,13 @@ without land or water in the way. Skerry's sky is worked out here first: the sun
 and haze, exposure through the day and night, dawn and dusk, and later the clouds. The owner
 chose to develop Skerry's sky, water and land each in a lab of its own (see `docs/plan.md`).
 
-- The place and date are Skerry's: the archipelago off Helsinki, late August, through the sky
-  clock kit; north is along -z.
+- The place and date are Skerry's: the archipelago off Helsinki (60.15° N, 24.95° E, UTC+3),
+  25 August, through the sky clock kit; north is along -z. The panel shows them with the time, so
+  what the sky is meant to match is never assumed.
+- The camera stands on the floor at eye height and only turns, as a person looks around at the
+  sky: the owner's choice, since there is nothing here to circle.
 - The floor is a neutral grey, about as bright as weathered stone, so it shows the light's color
   and brightness without adding its own.
-- Time runs as in Skerry and can be run forward or back by hand, to look at any hour.
+- Time runs as in Skerry, with the sky clock's controls in the debug menu as in any island; since
+  the sky is the whole point here, a slider on screen also sets it to any hour, and [ and ] (LB
+  and RB) run it back and forward.

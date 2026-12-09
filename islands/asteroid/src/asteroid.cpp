@@ -5,6 +5,7 @@
 
 #include <archipelago/engine/island.hpp>
 #include <archipelago/geometry/convex.hpp>
+#include <archipelago/kits/look_camera.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -333,9 +334,6 @@ class Asteroid final : public Island {
   void start(IslandContext& context) override {
     Tuning& tuning = context.tuning();
     tuning.bind("camera.move_speed", moveSpeed_);
-    tuning.bind("camera.mouse_turn", mouseTurn_);
-    tuning.bind("camera.stick_turn_speed", stickTurnSpeed_);
-    tuning.bind("camera.key_turn_speed", keyTurnSpeed_);
     tuning.bind("rock.size", rockSize_);
     tuning.bind("rock.density", density_);
     tuning.bind("rock.color", rockColor_);
@@ -363,10 +361,8 @@ class Asteroid final : public Island {
     move_ = input.addAxis2D("move", {KeyQuad{Key::W, Key::S, Key::A, Key::D, 1.0f}, Stick{ControllerStick::Left, 1.0f}});
     rise_ = input.addAxis("rise", {KeyPair{Key::LeftShift, Key::Space, 1.0f},
                                    ButtonPair{ControllerButton::LeftShoulder, ControllerButton::RightShoulder, 1.0f}});
-    // Turning the view: dragging with the right mouse button held, a stick, or the arrow keys.
-    turnMouse_ = input.addAxis2D("turn_mouse", {MouseMotion{1.0f, MouseButton::Right}});
-    turnStick_ = input.addAxis2D("turn_stick", {Stick{ControllerStick::Right, 1.0f}});
-    turnKeys_ = input.addAxis2D("turn_keys", {KeyQuad{Key::Up, Key::Down, Key::Left, Key::Right, 1.0f}});
+    // Turning the view: dragging with the right mouse button held, the right stick, or the arrow keys.
+    look_.start(context, {});
     fire_ = input.addButton("fire", {MouseButton::Left, ControllerTrigger::Right});
     reset_ = input.addButton("new_asteroid", {Key::R, ControllerButton::Start});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
@@ -405,11 +401,7 @@ class Asteroid final : public Island {
     }
     applyBreaks(world);
 
-    // The mouse reports pixels moved; keys and sticks report how long they've been held, this frame.
-    glm::vec2 turn = input.value(turnMouse_) * mouseTurn_ + input.value(turnStick_) * stickTurnSpeed_ +
-                     input.value(turnKeys_) * keyTurnSpeed_;
-    yaw_ -= turn.x;
-    pitch_ = std::clamp(pitch_ + turn.y, -1.5f, 1.5f);
+    look_.update(context);
 
     glm::vec2 move = input.value(move_) * moveSpeed_;
     glm::vec3 forward = facing();
@@ -493,7 +485,7 @@ class Asteroid final : public Island {
 
  private:
   glm::vec3 facing() const {
-    return {std::sin(yaw_) * std::cos(pitch_), std::sin(pitch_), std::cos(yaw_) * std::cos(pitch_)};
+    return look_.facing();
   }
 
   // The last blast: where the laser hit (white), the blast's center (yellow), a sphere of the blast
@@ -575,9 +567,7 @@ class Asteroid final : public Island {
     glm::vec3 center = rock ? world.centerOfMass(*rock) : glm::vec3(0.0f);
     // The distance grows less than the asteroid does, so a bigger one looks bigger.
     eye_ = center + glm::normalize(glm::vec3(-0.55f, 0.25f, 1.0f)) * (rockSize_ * 1.3f + 22.0f);
-    glm::vec3 toward = glm::normalize(center - eye_);
-    yaw_ = std::atan2(toward.x, toward.z);
-    pitch_ = std::asin(toward.y);
+    look_.face(center - eye_);
     beams_.clear();
     flashes_.clear();
     lastBlast_.reset();
@@ -754,9 +744,6 @@ class Asteroid final : public Island {
 
   // Tuning: defaults, until tuning.toml says otherwise.
   float moveSpeed_ = 20.0f;
-  float mouseTurn_ = 0.004f;
-  float stickTurnSpeed_ = 2.0f;
-  float keyTurnSpeed_ = 1.5f;
   float rockSize_ = 18.0f;
   float density_ = 2500.0f;
   glm::vec3 rockColor_{0.2f, 0.18f, 0.16f};
@@ -777,7 +764,7 @@ class Asteroid final : public Island {
 
   ButtonAction fire_{}, reset_{}, quit_{};
   AxisAction rise_{};
-  Axis2DAction move_{}, turnMouse_{}, turnStick_{}, turnKeys_{};
+  Axis2DAction move_{};
   ui::Document* hud_ = nullptr;
 
   Random random_;
@@ -785,8 +772,7 @@ class Asteroid final : public Island {
   std::vector<PendingBreak> pendingBreaks_;
   std::shared_ptr<const render::Mesh> ball_;
   glm::vec3 eye_{0.0f};
-  float yaw_ = 0.0f;
-  float pitch_ = 0.0f;
+  kits::LookCamera look_;
   glm::vec2 aim_{0.5f};
   float aspect_ = 16.0f / 9.0f;
   bool newRockRequested_ = false;

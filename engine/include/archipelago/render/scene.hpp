@@ -133,15 +133,14 @@ struct PointLight {
   float radius = 10.0f;
 };
 
-// What's above: a plain sky, or Earth's air lit by the sun and moon.
+// What's above: a plain sky, or Earth's air lit by the sun.
 enum class Sky : std::uint8_t {
   // The sky is skyColor, the light on shapes is sunColor and the ambient light as set, and haze
   // fades into skyColor. Colors show as they are, 1 being the screen's full brightness.
   Plain,
-  // Earth's air, lit by the sun and the moon where they are, in real units: sunColor and moonColor
-  // are their light above the air, in lux (the sun's about 120,000). The sky's color, the light it
-  // gives, the sun's and moon's color through the air and the haze over distance all follow from
-  // them, so skyColor, the ambient light and the haze settings are left unused. The picture is
+  // Earth's air, lit by the sun where it is, in real units: sunColor is its light above the air, in
+  // lux (about 120,000). The sky's color, the light it gives, the sun's color through the air and
+  // the haze over distance all follow from it, so skyColor, the ambient light and the haze settings are left unused. The picture is
   // exposed like a camera's, adapting over a second or so as eyes do, from noon to a dark night.
   Atmosphere,
 };
@@ -158,7 +157,7 @@ struct HeightMap {
 };
 
 // A sea or lake: a level surface stretching to the horizon, its waves raised by the wind. Light
-// reflects off it, more at a glancing angle; the sun and moon glint in it; and light going in is
+// reflects off it, more at a glancing angle; the sun glints in it; and light going in is
 // absorbed and scattered by the water, so the bottom shows through shallows and fades with depth.
 struct Water {
   float level = 0.0f;
@@ -179,10 +178,7 @@ struct Scene {
   Sky sky = Sky::Plain;
   glm::vec3 sunDirection = glm::normalize(glm::vec3(0.4f, 1.0f, 0.3f));  // pointing toward the sun
   glm::vec3 sunColor = glm::vec3(1.0f, 0.92f, 0.8f) * 1.6f;              // linear RGB, times its brightness
-  // With an atmosphere: the moon, and the stars turning overhead. The moon's light changes with its
-  // phase, about 0.3 lux when full; its disc is the sun's size, lit from the sun's side.
-  glm::vec3 moonDirection{0.0f, -1.0f, 0.0f};
-  glm::vec3 moonColor{0.0f};
+  // With an atmosphere: the stars turning overhead.
   glm::mat3 starRotation{1.0f};  // from directions in the world to the stars' own
   // With an atmosphere: how many stops brighter than the automatic exposure the picture is shown.
   float exposureCompensation = 0.0f;
@@ -199,10 +195,9 @@ struct Scene {
   // when it's dark enough.
   bool stars = false;
   // The sun's disc in the sky, this many radians across from its middle to its edge; 0 for none.
-  // With an atmosphere, the moon's too.
   float sunSize = 0.0f;
   // Whether shapes cast shadows from the sun on each other, within shadowDistance meters of the
-  // camera; with an atmosphere, from the moon while the sun is down. Glowing surfaces never do.
+  // camera. Glowing surfaces never do.
   bool shadows = false;
   float shadowDistance = 80.0f;
   std::vector<Box> boxes;

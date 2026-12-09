@@ -1,7 +1,7 @@
 // Draws what's behind everything: the sky color and, when the scene asks for them, stars. It
 // covers the whole screen at the farthest depth, so only pixels nothing else drew show it. With an
-// atmosphere, the sky is the air lit by the sun and moon, with both their discs, the moon lit by
-// the sun in its phase, and the stars turning overhead, all dimmed by the air in front of them.
+// atmosphere, the sky is the air lit by the sun, with its disc, and the stars turning overhead,
+// both dimmed by the air in front of them.
 
 #include "frame.slang"
 #include "air.slang"
@@ -65,8 +65,6 @@ float3 starLayer(float3 direction, float cells, float chance, float pixel) {
 
 // One star's light, in lux, at the brightness starLayer gives it.
 static const float kStarLux = 4e-6;
-// The moon's surface sends back this much of the sunlight on it.
-static const float kMoonAlbedo = 0.12;
 
 // The sky through the air, in candela per square meter, exposed for the frame.
 float3 atmosphereSky(float3 direction) {
@@ -88,18 +86,6 @@ float3 atmosphereSky(float3 direction) {
             float edge = saturate((size - sunAngle) / (pixel * 1.5) + 0.5);
             float limb = sqrt(saturate(1.0 - (sunAngle / size) * (sunAngle / size)));
             color += frame.sunColor.rgb / (kPi * size * size) * (0.4 + 0.6 * limb) / 0.8 * edge * through;
-        }
-        // The moon, a ball lit from the sun's side, so its phase comes out by itself.
-        float3 toMoon = normalize(frame.moonDirection.xyz);
-        float moonSize = size * 0.97;
-        float moonAngle = acos(saturate(dot(direction, toMoon)));
-        if (moonAngle < moonSize + pixel) {
-            float edge = saturate((moonSize - moonAngle) / (pixel * 1.5) + 0.5);
-            float3 across = (direction - toMoon * dot(direction, toMoon)) / sin(moonSize);
-            float3 surfaceNormal = across - toMoon * sqrt(saturate(1.0 - dot(across, across)));
-            float lit = saturate(dot(normalize(surfaceNormal), toSun));
-            float3 moonlight = frame.sunColor.rgb * kMoonAlbedo / kPi * lit + frame.sunColor.rgb * 2e-7;
-            color = lerp(color, moonlight * through + color * (1.0 - through), edge);
         }
     }
     return min(color * lighting[0].exposure.x, 60000.0);

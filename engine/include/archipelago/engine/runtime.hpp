@@ -28,8 +28,8 @@ struct WindowOptions {
   bool showStats = true;            // start with the stats overlay showing
   bool fullscreen = false;          // start in borderless fullscreen
   bool limitToDisplay = true;       // frames wait for the display's refresh
-  int width = 1280;
-  int height = 720;
+  int width = 1600;
+  int height = 900;
   GraphicsOptions graphics;
   CargoOptions cargo;
 };

@@ -7,10 +7,9 @@
 
 namespace archipelago::kits {
 
-// The sun, the moon and the stars as they are from a place on Earth at a moment, with a clock that
-// runs, for a scene with an atmosphere. Accurate to about a degree, which is plenty to see by: the
-// sun follows its true path for the date and place, the moon its own with its phase, and the stars
-// turn about the pole.
+// The sun and the stars as they are from a place on Earth at a moment, with a clock that runs, for a
+// scene with an atmosphere. Accurate to about a degree, which is plenty to see by: the sun follows
+// its true path for the date and place, and the stars turn about the pole.
 //
 // Its tuning values, under [clock] in the island's tuning.toml, set the date and how the clock
 // runs:
@@ -36,14 +35,23 @@ class SkyClock {
   void start(IslandContext& context, Place place);
   // Moves the clock on; call from the island's update().
   void update(float seconds);
-  // Puts the sun, moon and stars into the scene, with an atmosphere.
+  // Puts the sun and stars into the scene, with an atmosphere.
   void light(render::Scene& scene) const;
 
   // Moves the clock on (or back, for a negative number) by this many hours, running or not.
   void scrub(float hours);
+  // Sets the time of day, in local hours.
+  void setHour(float hour);
 
   float hour() const { return hour_; }  // local time, 0 to 24
   bool running() const { return running_; }
+  void setRunning(bool running) { running_ = running; }
+  float dayMinutes() const { return dayMinutes_; }  // real minutes a whole day takes
+  const Place& place() const { return place_; }
+  // The date, as the tuning values set it.
+  int year() const { return static_cast<int>(year_); }
+  int month() const { return static_cast<int>(month_); }  // 1 for January
+  int day() const { return static_cast<int>(day_); }
 
  private:
   Place place_;

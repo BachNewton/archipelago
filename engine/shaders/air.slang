@@ -18,8 +18,8 @@ static const float kMieForward = 0.8;
 static const float3 kOzoneAbsorption = float3(0.650, 1.881, 0.085) * 1e-3;
 // How much light the ground (here mostly sea) sends back up.
 static const float3 kGroundAlbedo = float3(0.08, 0.08, 0.08);
-// The faint glow of the night sky itself, with no moon, in candela per square meter: a few times
-// the real sky's, so a moonless night shows the horizon and the land against it.
+// The faint glow of the night sky itself, in candela per square meter: a few times the real sky's,
+// so a night shows the horizon and the land against it.
 static const float3 kAirglow = float3(0.6, 0.8, 1.2) * 8e-4;
 
 // The light the renderer works out for the frame on the GPU, shared by every shader drawing it.
@@ -29,7 +29,6 @@ struct Lighting {
     // scene's average brightness, in candela per square meter
     float4 exposure;
     float4 sun;        // rgb: the sun's light reaching the ground, through the air
-    float4 moon;       // rgb: the moon's
     float4 skyAbove;   // rgb: the sky's light on a surface facing up
     float4 skyBelow;   // rgb: the ground's light on a surface facing down
 };
@@ -140,7 +139,7 @@ float nightVision(float luminance) { return saturate((-log10(max(luminance, 1e-6
 // square meter): about a fifth of full in daylight, darker as the light fails, so night looks like
 // night rather than a dim day.
 float exposureKey(float luminance) {
-    // From a moonlit night (about 0.01) to full daylight (1,000 and up), on a logarithmic scale,
+    // From a bright night (about 0.01) to full daylight (1,000 and up), on a logarithmic scale,
     // and darkening faster as dusk deepens than as afternoon turns to evening.
     float daylight = saturate((log10(max(luminance, 1e-6)) + 2.0) / 5.0);
     return 0.18 * lerp(0.1, 1.0, daylight * daylight);
@@ -158,8 +157,6 @@ float targetExposure(float luminance, float compensation) {
 struct AirSettings {
     float4 sunDirection;   // xyz: toward the sun
     float4 sunColor;       // rgb: its light above the air
-    float4 moonDirection;  // xyz: toward the moon
-    float4 moonColor;      // rgb: its light above the air
     // x: the camera's height in meters; y: 1 to settle the exposure at once rather than adapt;
     // z: seconds since the last frame; w: exposure compensation, in stops
     float4 settings;

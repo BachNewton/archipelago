@@ -21,17 +21,15 @@ struct Frame {
     // x: 1 when there are shadows; y: a shadow map texel's width, as a share of the map; z: how far
     // to step off a surface before looking it up, in meters, so it doesn't shadow itself
     float4 shadowSettings;
-    // x: 1 with an atmosphere; y: 1 when the moon casts the shadows rather than the sun
+    // x: 1 with an atmosphere
     float4 skySettings;
-    float4 moonDirection;   // xyz: toward the moon
-    float4 moonColor;       // rgb, linear: its light above the air
     // From the world's directions to the stars' own, as three columns: the sky turning overhead.
     float4 starRotation[3];
 };
 
 bool hasAtmosphere(Frame frame) { return frame.skySettings.x > 0.5; }
 
-// How much of the sun (or the moon, when it casts the shadows) reaches a point: 1 in full light,
+// How much of the sun reaches a point: 1 in full light,
 // 0 in shadow, softened over a few texels, and fading out toward the shadow area's edges.
 float shadowAt(Sampler2DShadow shadowMap, Frame frame, float3 position, float3 normal) {
     if (frame.shadowSettings.x < 0.5) return 1.0;

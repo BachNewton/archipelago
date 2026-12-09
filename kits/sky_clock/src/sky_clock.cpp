@@ -1,6 +1,5 @@
 #include <archipelago/kits/sky_clock.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -10,8 +9,6 @@ namespace {
 constexpr double kDegrees = std::numbers::pi / 180.0;
 // The sun's light above the air, in lux: very slightly warm white.
 const glm::vec3 kSunlight = glm::vec3(1.0f, 0.97f, 0.93f) * 120000.0f;
-// The full moon's light above the air, in lux.
-constexpr double kFullMoonLux = 0.27;
 
 // Days from the start of 2000 (noon, Universal Time), the reference astronomers count from.
 double daysSince2000(int year, int month, int day, double universalHours) {
@@ -62,8 +59,10 @@ void SkyClock::update(float seconds) {
   scrub(seconds * 24.0f / (dayMinutes_ * 60.0f));
 }
 
-void SkyClock::scrub(float hours) {
-  hour_ = std::fmod(hour_ + hours, 24.0f);
+void SkyClock::scrub(float hours) { setHour(hour_ + hours); }
+
+void SkyClock::setHour(float hour) {
+  hour_ = std::fmod(hour, 24.0f);
   if (hour_ < 0.0f) hour_ += 24.0f;
 }
 
@@ -81,37 +80,16 @@ void SkyClock::light(render::Scene& scene) const {
   double sunAscension, sunDeclination;
   toEquatorial(sunLongitude, 0.0, obliquity, sunAscension, sunDeclination);
 
-  // The moon: its mean path and its largest disturbances.
-  double moonMean = (218.316 + 13.176396 * d) * kDegrees;
-  double moonAnomaly = (134.963 + 13.064993 * d) * kDegrees;
-  double moonNode = (93.272 + 13.229350 * d) * kDegrees;
-  double elongation = (297.850 + 12.190749 * d) * kDegrees;
-  double moonLongitude = moonMean + (6.289 * std::sin(moonAnomaly) + 1.274 * std::sin(2.0 * elongation - moonAnomaly) +
-                                     0.658 * std::sin(2.0 * elongation) + 0.214 * std::sin(2.0 * moonAnomaly) -
-                                     0.186 * std::sin(sunAnomaly) - 0.114 * std::sin(2.0 * moonNode)) * kDegrees;
-  double moonLatitude = (5.128 * std::sin(moonNode) + 0.281 * std::sin(moonAnomaly + moonNode) +
-                         0.278 * std::sin(moonAnomaly - moonNode)) * kDegrees;
-  double moonAscension, moonDeclination;
-  toEquatorial(moonLongitude, moonLatitude, obliquity, moonAscension, moonDeclination);
-
   glm::vec3 up(0.0f, 1.0f, 0.0f);
   glm::vec3 east = glm::cross(place_.north, up);
   auto toWorld = [&](glm::dvec3 local) {
     return glm::normalize(east * static_cast<float>(local.x) + place_.north * static_cast<float>(local.y) + up * static_cast<float>(local.z));
   };
   glm::vec3 toSun = toWorld(localDirection(sunAscension, sunDeclination, sidereal, latitude));
-  glm::vec3 toMoon = toWorld(localDirection(moonAscension, moonDeclination, sidereal, latitude));
-
-  // The moon's light falls faster than its lit share as it wanes from full: its rough surface
-  // shadows itself when lit from the side.
-  double phaseAngle = std::acos(std::clamp(-static_cast<double>(glm::dot(toSun, toMoon)), -1.0, 1.0)) / kDegrees;
-  double moonLux = kFullMoonLux * std::pow(10.0, -0.4 * (0.026 * phaseAngle + 4e-9 * std::pow(phaseAngle, 4.0)));
 
   scene.sky = render::Sky::Atmosphere;
   scene.sunDirection = toSun;
   scene.sunColor = kSunlight;
-  scene.moonDirection = toMoon;
-  scene.moonColor = glm::vec3(static_cast<float>(moonLux));
   scene.sunSize = 0.00465f;
 
   // The stars: from the world, to east, north and up; to the sky turning about the pole, its x

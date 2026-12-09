@@ -1,6 +1,6 @@
 // Works out the sky, as pictures the sky and lit shaders read: how much light gets through the air
 // (once, at startup), how much it scatters more than once (once), how the whole sky looks from the
-// camera (every frame), and the light that reaches the ground from the sun, the moon and the sky
+// camera (every frame), and the light that reaches the ground from the sun and the sky
 // (every frame). See air.slang.
 
 #include "air.slang"
@@ -12,6 +12,8 @@
 [[vk::binding(4, 0)]] Sampler2D multiple;
 [[vk::binding(5, 0)]] Sampler2D skyView;
 [[vk::binding(6, 0)]] RWStructuredBuffer<Lighting> lighting;
+// The sky-view picture as worked out, before its noise is smoothed out.
+[[vk::binding(7, 0)]] RWTexture2D<float4> skyViewRough;
 
 [[vk::push_constant]] ConstantBuffer<AirSettings> air;
 
@@ -110,7 +112,7 @@ float3 lightReaching(float r, float mu) {
 }
 
 // The sky-view picture: the light arriving at the camera from every direction, scattered toward
-// it by the air from the sun and the moon.
+// it by the air from the sun.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void skyViewMain(uint3 id: SV_DispatchThreadID) {
@@ -122,46 +124,65 @@ void skyViewMain(uint3 id: SV_DispatchThreadID) {
     float tGround = raySphere(origin, direction, kGroundRadius);
     float tTop = raySphere(origin, direction, kTopRadius);
     float distance = tGround > 0.0 ? tGround : tTop;
-    float3 lights[2] = { normalize(air.sunDirection.xyz), normalize(air.moonDirection.xyz) };
-    float3 colors[2] = { air.sunColor.rgb, air.moonColor.rgb };
-    float rayleighPhases[2], miePhases[2];
-    for (int l = 0; l < 2; ++l) {
-        float cosine = dot(direction, lights[l]);
-        rayleighPhases[l] = rayleighPhase(cosine);
-        miePhases[l] = miePhase(cosine);
-    }
+    float3 toSun = normalize(air.sunDirection.xyz);
+    float sunCosine = dot(direction, toSun);
+    float rayleighPhaseSun = rayleighPhase(sunCosine), miePhaseSun = miePhase(sunCosine);
     // Steps a little closer together near the camera, where the air is densest, but not so spread
-    // out far away that twilight's shadow edge, hundreds of kilometers off, falls between them;
-    // each direction samples its
-    // steps at its own fraction of the way through them, so where light changes sharply along the
-    // way, as at the Earth's shadow edge in twilight, neighboring directions don't line up into
-    // stripes but differ by a fine noise the picture's smoothing takes out.
+    // out far away that twilight's shadow edge, hundreds of kilometers off, falls between them.
+    // Each step is sampled at its own fraction of the way through it, different for each
+    // direction, so where light changes sharply along the way, as at the Earth's shadow edge in
+    // twilight, neighboring directions don't line up into stripes; and different for each step,
+    // by the golden ratio, so that where the light changes smoothly, as in the haze's glow around
+    // the sun, the steps' errors cancel rather than add up into a mottle.
     const int steps = 128;
-    float shift = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
+    float start = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
     float3 throughput = 1.0;
     float3 radiance = 0.0;
     float previous = 0.0;
     for (int i = 0; i < steps; ++i) {
         float t = distance * pow((float(i) + 1.0) / steps, 1.5);
         float step = t - previous;
+        float shift = frac(start + float(i) * 0.618034);
         float3 p = origin + direction * (previous + step * shift);
         previous = t;
         float pr = length(p);
         float3 up = p / pr;
         Medium medium = mediumAt(pr - kGroundRadius);
-        float3 scattered = 0.0;
-        for (int l = 0; l < 2; ++l) {
-            float lightCosine = dot(up, lights[l]);
-            float3 through = lightReaching(pr, lightCosine);
-            float3 single = (medium.rayleigh * rayleighPhases[l] + medium.mie * miePhases[l]) * through;
-            float3 many = (medium.rayleigh + medium.mie) * multipleAt(pr, lightCosine);
-            scattered += (single + many) * colors[l];
-        }
+        float lightCosine = dot(up, toSun);
+        float3 through = lightReaching(pr, lightCosine);
+        float3 single = (medium.rayleigh * rayleighPhaseSun + medium.mie * miePhaseSun) * through;
+        float3 many = (medium.rayleigh + medium.mie) * multipleAt(pr, lightCosine);
+        float3 scattered = (single + many) * air.sunColor.rgb;
         float3 stepThrough = exp(-medium.extinction * step);
         radiance += throughput * scattered * (1.0 - stepThrough) / max(medium.extinction, 1e-6);
         throughput *= stepThrough;
     }
-    skyViewOut[id.xy] = float4(radiance, 1.0);
+    skyViewRough[id.xy] = float4(radiance, 1.0);
+}
+
+// The sky-view picture, smoothed: each point a blend of the 5 by 5 around it, which takes out the
+// fine noise its steps' offsets leave, rather than leaving it to show as soft blotches where one
+// point of the picture spreads over many on screen. Across it wraps all the way round; up and down
+// it never crosses the horizon, where the sky meets the ground.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void skyViewSmoothMain(uint3 id: SV_DispatchThreadID) {
+    uint width, height;
+    skyViewOut.GetDimensions(width, height);
+    if (id.x >= width || id.y >= height) return;
+    const float weights[5] = { 1.0, 4.0, 6.0, 4.0, 1.0 };
+    int middle = int(height / 2);
+    int lowest = int(id.y) < middle ? 0 : middle;
+    int highest = int(id.y) < middle ? middle - 1 : int(height) - 1;
+    float3 sum = 0.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        int y = clamp(int(id.y) + dy, lowest, highest);
+        for (int dx = -2; dx <= 2; ++dx) {
+            int x = (int(id.x) + dx + int(width)) % int(width);
+            sum += skyViewRough[int2(x, y)].rgb * weights[dx + 2] * weights[dy + 2];
+        }
+    }
+    skyViewOut[id.xy] = float4(sum / 256.0, 1.0);
 }
 
 // A light's brightness reaching the camera through the air, fading out as it sets behind the
@@ -174,7 +195,7 @@ float3 throughAir(float3 color, float3 toward, float r) {
 
 groupshared float3 skyShares[64];
 
-// The light on the ground: the sun and moon through the air, the whole sky's light on a surface
+// The light on the ground: the sun through the air, the whole sky's light on a surface
 // facing up, and the light the ground sends back on one facing down. It also sets the exposure
 // this frame is drawn with.
 [shader("compute")]
@@ -202,15 +223,12 @@ void skyLightMain(uint index: SV_GroupIndex) {
 
     float r = cameraRadius(air.settings.x);
     float3 toSun = normalize(air.sunDirection.xyz);
-    float3 toMoon = normalize(air.moonDirection.xyz);
     float3 sun = throughAir(air.sunColor.rgb, toSun, r);
-    float3 moon = throughAir(air.moonColor.rgb, toMoon, r);
     // The sky's light, with the night sky's own faint glow, the same in every direction.
     float3 above = skyShares[0] + kAirglow * kPi;
-    float3 onGround = sun * max(toSun.y, 0.0) + moon * max(toMoon.y, 0.0) + above;
+    float3 onGround = sun * max(toSun.y, 0.0) + above;
     Lighting light = lighting[0];
     light.sun = float4(sun, 0.0);
-    light.moon = float4(moon, 0.0);
     light.skyAbove = float4(above, 0.0);
     light.skyBelow = float4(kGroundAlbedo * onGround, 0.0);
     // Drawn at the exposure adapted to the last frame; settling at once, at a guess from the light

@@ -59,6 +59,8 @@ due before the next release.
 
 - **Mesh shaders.** As an upgrade on GPUs that have them, once a scene's geometry is what
   holds it back.
+- **The moon.** Its path, its phases and the light it gives, as a problem of its own; the sky
+  has none until then.
 
 - **Rough broken faces.** The asteroid's broken faces are flat cuts, the usual look of
   computed fracture and cleaner than real rock. Rougher faces wait until the flat ones

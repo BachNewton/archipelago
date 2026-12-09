@@ -73,7 +73,10 @@ DebugMenu::DebugMenu(Rml::Context& context, DebugOptions& options) : options_(op
     std::string label = escapeRml(option.label);
     switch (option.kind) {
       case DebugOptions::Kind::Section:
-        rml += std::format("<div class=\"section\">{}</div>", label);
+        // A section with no options under it doesn't show.
+        if (i + 1 < list.size() && list[i + 1].kind != DebugOptions::Kind::Section) {
+          rml += std::format("<div class=\"section\">{}</div>", label);
+        }
         break;
       case DebugOptions::Kind::Toggle:
         rml += std::format("<div class=\"option\" id=\"option-{0}\"><span>{1}</span><span class=\"value\" id=\"value-{0}\"></span></div>", i,
