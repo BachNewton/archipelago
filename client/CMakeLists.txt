@@ -21,6 +21,7 @@ std::string_view name() { return "@ARCHIPELAGO_BUILD_NAME@"; }
 std::string_view studio() { return "@ARCHIPELAGO_BUILD_STUDIO@"; }
 std::string_view version() { return "@ARCHIPELAGO_BUILD_VERSION@"; }
 std::string_view updates() { return "@ARCHIPELAGO_BUILD_UPDATES@"; }
+std::string_view cargo() { return "@ARCHIPELAGO_BUILD_CARGO@"; }
 
 std::span<const IslandEntry> islands() {
   static const IslandEntry list[] = {

@@ -3,8 +3,9 @@
 set(ARCHIPELAGO_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 # Reads builds/<build>.json: the build's name, studio, version, icons, where its updates come
-# from, and the islands it contains. Sets ARCHIPELAGO_BUILD_NAME, _STUDIO, _VERSION, _ICON,
-# _WINDOW_ICON, _UPDATES and _ISLANDS in the caller's scope; icon paths come back absolute.
+# from, where islands download their big files from, and the islands it contains. Sets
+# ARCHIPELAGO_BUILD_NAME, _STUDIO, _VERSION, _ICON, _WINDOW_ICON, _UPDATES, _CARGO and _ISLANDS in
+# the caller's scope; icon paths come back absolute.
 function(archipelago_read_build build)
   set(file "${CMAKE_SOURCE_DIR}/builds/${build}.json")
   if(NOT EXISTS "${file}")
@@ -12,7 +13,7 @@ function(archipelago_read_build build)
   endif()
   set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
   file(READ "${file}" json)
-  foreach(field name studio version icon windowIcon updates)
+  foreach(field name studio version icon windowIcon updates cargo)
     string(JSON value ERROR_VARIABLE missing GET "${json}" ${field})
     if(missing)
       message(FATAL_ERROR "Build '${build}' has no \"${field}\".")
@@ -41,6 +42,7 @@ function(archipelago_read_build build)
   set(ARCHIPELAGO_BUILD_ICON "${CMAKE_SOURCE_DIR}/builds/${icon}" PARENT_SCOPE)
   set(ARCHIPELAGO_BUILD_WINDOW_ICON "${CMAKE_SOURCE_DIR}/builds/${windowIcon}" PARENT_SCOPE)
   set(ARCHIPELAGO_BUILD_UPDATES "${updates}" PARENT_SCOPE)
+  set(ARCHIPELAGO_BUILD_CARGO "${cargo}" PARENT_SCOPE)
   set(ARCHIPELAGO_BUILD_ISLANDS "${islands}" PARENT_SCOPE)
 endfunction()
 
@@ -55,8 +57,8 @@ function(archipelago_warnings target)
 endfunction()
 
 # Declares an island: islands/<slug>/ builds archipelago_island_<slug>, which may use only the engine.
-# Its tuning.toml, if it has one, is embedded, and its folder is known to development builds so
-# the running island can watch it.
+# Its tuning.toml and downloads.toml, if it has them, are embedded, and its folder is known to
+# development builds so the running island can watch it and find its downloads/ folder.
 function(archipelago_add_island slug)
   set(target archipelago_island_${slug})
   add_library(${target} STATIC ${ARGN})
@@ -74,6 +76,15 @@ function(archipelago_add_island slug)
     set(tuning_text "std::string_view()")
     set(tuning_declaration "")
   endif()
+  set(downloads "${CMAKE_CURRENT_SOURCE_DIR}/downloads.toml")
+  if(EXISTS "${downloads}")
+    archipelago_embed_file(${target} "${downloads}" archipelago::island_files ${slug}_downloads)
+    set(downloads_text "std::string_view(reinterpret_cast<const char*>(${slug}_downloads), ${slug}_downloads_size)")
+    set(downloads_declaration "extern const unsigned char ${slug}_downloads[];\nextern const std::size_t ${slug}_downloads_size;\n")
+  else()
+    set(downloads_text "std::string_view()")
+    set(downloads_declaration "")
+  endif()
   if(ARCHIPELAGO_DEV)
     set(folder "${CMAKE_CURRENT_SOURCE_DIR}")
   else()
@@ -87,8 +98,8 @@ function(archipelago_add_island slug)
 #include <string_view>
 
 namespace archipelago::island_files {
-@tuning_declaration@
-IslandFiles @slug@() { return {"@folder@", @tuning_text@}; }
+@tuning_declaration@@downloads_declaration@
+IslandFiles @slug@() { return {"@folder@", @tuning_text@, @downloads_text@}; }
 }  // namespace archipelago::island_files
 ]] @ONLY)
   target_sources(${target} PRIVATE "${files_source}")

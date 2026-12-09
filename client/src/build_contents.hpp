@@ -18,6 +18,8 @@ std::string_view studio();
 std::string_view version();
 // Where updates come from: the GitHub repository whose releases hold the build's packages.
 std::string_view updates();
+// Where islands download their big files from: the Worker that serves them from Cloudflare R2.
+std::string_view cargo();
 std::span<const IslandEntry> islands();
 
 }  // namespace archipelago::build

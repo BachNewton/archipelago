@@ -1,3 +1,6 @@
 /build/
 /out/
 /CMakeUserPresets.json
+/server/node_modules/
+/server/.wrangler/
+/islands/*/downloads/

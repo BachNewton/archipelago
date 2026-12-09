@@ -15,6 +15,12 @@ struct GraphicsOptions {
   bool validation = false;  // run Vulkan's error checker and fail on any error it reports
 };
 
+// Where an island's downloads come from and where they're kept.
+struct CargoOptions {
+  std::string address;          // the Worker serving them, such as https://archipelago.example.workers.dev
+  std::filesystem::path cache;  // a folder of the player's own, kept between runs
+};
+
 struct WindowOptions {
   std::string title;
   std::span<const unsigned char> icon;  // a PNG for the window's title bar and taskbar button
@@ -25,6 +31,7 @@ struct WindowOptions {
   int width = 1280;
   int height = 720;
   GraphicsOptions graphics;
+  CargoOptions cargo;
 };
 
 struct HeadlessOptions {
@@ -49,13 +56,16 @@ struct HeadlessOptions {
   // Tuning values that override the island's file, each "key = value" as the file would put it.
   std::vector<std::string> tuning;
   GraphicsOptions graphics;
+  CargoOptions cargo;
 };
 
-// Runs an island in a window until it quits. Returns the process exit code: the island's own, or
+// Runs an island in a window until it quits, first downloading any of its files it doesn't have yet,
+// with progress shown. Returns the process exit code: the island's own, or
 // nonzero if anything failed, including any validation error.
 int runWindowed(const IslandEntry& island, const WindowOptions& options);
 
 // Runs an island with no window for a set number of frames, then renders the last one to a PNG.
+// Any of its files it doesn't have yet are downloaded first.
 // Returns the process exit code: nonzero if anything failed, including any validation error.
 int runHeadless(const IslandEntry& island, const HeadlessOptions& options);
 

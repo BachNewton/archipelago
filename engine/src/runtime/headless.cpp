@@ -5,6 +5,7 @@
 #include "render/gpu.hpp"
 #include "render/png.hpp"
 #include "render/renderer.hpp"
+#include "runtime/cargo_loader.hpp"
 #include "runtime/engine_options.hpp"
 #include "runtime/tuning_loader.hpp"
 #include "runtime/video_writer.hpp"
@@ -45,7 +46,19 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   ui::RmlInterface islandInterface(ui);
   AppContext::Window window;
   window.size = [&] { return glm::vec2(static_cast<float>(options.width), static_cast<float>(options.height)); };
-  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning, false);
+  // The island's files that aren't on disk yet download before it starts.
+  Cargo cargo = findCargo(entry.files, options.cargo);
+  if (std::ranges::any_of(cargo.files(), [](const Cargo::File& file) { return file.location.empty(); })) {
+    CargoDownload download(cargo, options.cargo);
+    log::info("Downloading {}'s files", entry.info.name);
+    while (true) {
+      CargoDownload::Progress progress = download.progress();
+      if (progress.finished) break;
+      if (!progress.problem.empty()) throw std::runtime_error("Downloading the island's files: " + progress.problem);
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+  }
+  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning, cargo, false);
   addEngineOptions(debug, settings, std::string(entry.info.name));
   std::unique_ptr<Island> island = entry.create();
   island->start(context);

@@ -24,6 +24,8 @@ find_package(Jolt CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(RmlUi CONFIG REQUIRED)
 find_package(tomlplusplus CONFIG REQUIRED)
+find_package(CURL CONFIG REQUIRED)
+find_path(PICOSHA2_INCLUDE_DIR picosha2.h REQUIRED)
 find_path(STB_INCLUDE_DIR stb_image_write.h REQUIRED)
 include(cmake/Velopack.cmake)
 

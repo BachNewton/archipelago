@@ -16,4 +16,8 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
 - In the dev build, shaders are read from the build's files rather than embedded, so a
   running island recompiles them when saved; tuning files reload the same way.
 - Rendering runs clean under `--validation`; keep it reporting no errors.
+- An island's downloads are all on disk before it starts: in a window, the files missing from the
+  cache download first, on a progress screen of their own that retries every few seconds and
+  quits on Escape or Back; headless runs download them and fail at the first error. Each file
+  is checked against its SHA-256 before it goes in the cache, where it's named by that hash.
 - `tests/convex_cutting.cpp` checks cutting convex solids: run it after touching `geometry/`.

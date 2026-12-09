@@ -6,6 +6,7 @@
 #include "render/gpu.hpp"
 #include "render/presenter.hpp"
 #include "render/renderer.hpp"
+#include "runtime/cargo_loader.hpp"
 #include "runtime/engine_options.hpp"
 #include "runtime/fixed_step.hpp"
 #include "runtime/tuning_loader.hpp"
@@ -16,6 +17,7 @@
 #include "ui/debug_menu.hpp"
 #include "ui/rml_interface.hpp"
 #include "ui/notices.hpp"
+#include "ui/progress_screen.hpp"
 #include "ui/stats_overlay.hpp"
 #include "ui/ui.hpp"
 
@@ -129,6 +131,56 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     ui::Caption shadowCaption(ui.context());
     ui::RmlInterface islandInterface(ui);
     CursorShapes cursors;
+    std::uint64_t frameNumber = 0;
+
+    // The island's files that aren't on disk yet download before it starts, with their progress
+    // on a screen of its own. Escape or a controller's Back button quits instead, as in every island.
+    Cargo cargo = findCargo(entry.files, options.cargo);
+    if (std::ranges::any_of(cargo.files(), [](const Cargo::File& file) { return file.location.empty(); })) {
+      input::ButtonAction quit = engineInput.addButton("quit_download", {input::Key::Escape, input::ControllerButton::Back});
+      CargoDownload download(cargo, options.cargo);
+      statsOverlay.setVisible(false);
+      ui::ProgressScreen screen(ui.context(), std::format("Downloading {}", entry.info.name));
+      bool quitting = false;
+      while (!quitting) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+          if (event.type == SDL_EVENT_QUIT) quitting = true;
+          handleFullscreenKeys(event, window.get());
+          if (isMouseEvent(event)) ui.handleMouse(event, SDL_GetWindowPixelDensity(window.get()));
+          driver.handle(event);
+        }
+        driver.resolve(engineInput, 1.0f / 60.0f);
+        driver.endFrame();
+        if (engineInput.pressed(quit)) quitting = true;
+        CargoDownload::Progress progress = download.progress();
+        if (progress.finished) break;
+        float share = progress.total > 0 ? static_cast<float>(static_cast<double>(progress.done) / static_cast<double>(progress.total)) : 1.0f;
+        std::string detail = std::format("{:.1f} of {:.1f} MB", static_cast<double>(progress.done) / 1e6, static_cast<double>(progress.total) / 1e6);
+        std::string problem;
+        if (!progress.problem.empty()) problem = std::format("Couldn't download: {}. Trying again in {} s.", progress.problem, progress.retryIn);
+        screen.set(share, detail, problem);
+
+        VkExtent2D pixels = pixelSize(window.get());
+        if (windowShowsNothing(window.get(), pixels)) {
+          SDL_Delay(16);
+          continue;
+        }
+        ui.resize(pixels, SDL_GetWindowDisplayScale(window.get()));
+        ui.update();
+        render::Scene scene;
+        scene.skyColor = glm::vec3(0.012f, 0.016f, 0.024f);
+        scene.hazeRange = 0.0f;
+        ++frameNumber;
+        presenter.present(renderer, scene, pixels, [&](VkCommandBuffer commands) { ui.render(commands, renderer.size(), frameNumber); });
+      }
+      if (quitting) {
+        vkDeviceWaitIdle(gpu.device());
+        if (options.returnFocusTo) allowToTakeFocus(options.returnFocusTo);
+        return 0;
+      }
+    }
+
     IslandContext context({islandInput, islandInterface,
                            AppContext::Window{[&](bool visible) { setWindowVisible(window.get(), visible); },
                                               [&] { return windowFocused(window.get()); },
@@ -137,7 +189,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
                                                 return glm::vec2(static_cast<float>(pixels.width), static_cast<float>(pixels.height));
                                               },
                                               [&](Cursor cursor) { cursors.set(cursor); }}},
-                          world, debug, tuning);
+                          world, debug, tuning, cargo);
 
     addEngineOptions(debug, settings, std::string(entry.info.name));
     std::unique_ptr<Island> island = entry.create();
@@ -154,7 +206,6 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     FrameTimeSmoother smoother;
     Uint64 previous = SDL_GetTicksNS();
     const Uint64 started = previous;
-    std::uint64_t frameNumber = 0;
     if (options.fullscreen) SDL_SetWindowFullscreen(window.get(), true);
     // Where each frame's time went on the CPU, to say what held up a slow one.
     using Clock = std::chrono::steady_clock;

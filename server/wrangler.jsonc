@@ -1,0 +1,11 @@
+// The Worker everything online goes through: it serves islands' downloads from R2.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "archipelago",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "send_metrics": false,
+  "preview_urls": false,
+  "r2_buckets": [{ "binding": "CARGO", "bucket_name": "archipelago-assets" }]
+}

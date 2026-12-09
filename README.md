@@ -42,5 +42,6 @@ powershell -ExecutionPolicy Bypass -File tools\dev.ps1
 ## Where things are
 
 The engine they share is in `engine/`, each game, demo or tool (an island) has a folder in
-`islands/`, and the app itself is in `client/`. `CLAUDE.md` holds the decisions, and `docs/`
+`islands/`, the app itself is in `client/`, and the small server on Cloudflare that islands download
+their big files from is in `server/`. `CLAUDE.md` holds the decisions, and `docs/`
 holds the plan.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <archipelago/engine/app.hpp>
+#include <archipelago/engine/cargo.hpp>
 #include <archipelago/engine/debug_options.hpp>
 #include <archipelago/engine/tuning.hpp>
 #include <archipelago/physics/world.hpp>
@@ -14,12 +15,15 @@ namespace archipelago {
 // What an island gets from the engine while it runs: everything an app gets, and its world.
 class IslandContext : public AppContext {
  public:
-  IslandContext(AppContext app, physics::World& physics, DebugOptions& debug, Tuning& tuning, bool realTime = true)
-      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning), realTime_(realTime) {}
+  IslandContext(AppContext app, physics::World& physics, DebugOptions& debug, Tuning& tuning, const Cargo& cargo,
+                bool realTime = true)
+      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning), cargo_(cargo), realTime_(realTime) {}
 
   physics::World& physics() { return physics_; }
   DebugOptions& debug() { return debug_; }
   Tuning& tuning() { return tuning_; }
+  // The island's downloaded files, all on disk.
+  const Cargo& cargo() const { return cargo_; }
   // Whether frames keep pace with the clock. Headless runs don't, so work an island hands to
   // another thread should be waited for there: otherwise it lands frames later than in play, by
   // how fast the machine happens to be, and a recording isn't what a player would see.
@@ -29,6 +33,7 @@ class IslandContext : public AppContext {
   physics::World& physics_;
   DebugOptions& debug_;
   Tuning& tuning_;
+  const Cargo& cargo_;
   bool realTime_;
 };
 
@@ -63,7 +68,8 @@ struct IslandInfo {
 // An island's files, filled in by the build.
 struct IslandFiles {
   std::string_view folder;  // islands/<slug> in development builds, to watch; empty in released ones
-  std::string_view tuning;  // the tuning.toml it was built with
+  std::string_view tuning;     // the tuning.toml it was built with
+  std::string_view downloads;  // the downloads.toml it was built with: the files it downloads
 };
 
 // An island as a build lists it: what it's called, how to start it, and its files.

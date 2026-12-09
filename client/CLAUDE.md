@@ -11,6 +11,9 @@ The app: the launcher, and the entry point that runs an island on its own.
   thread of its own, downloads a newer version, and restarts into it when the player chooses.
   Nothing of the app runs when it's closed. Copies Velopack didn't install (development builds)
   don't update.
+- Islands' downloads are cached in the player's local app data (`%LOCALAPPDATA%\<studio>\<build
+  name>\cargo` on Windows, `~/.cache/<build name>/cargo` on Linux), not the roaming profile:
+  anything there can be downloaded again.
 - The release build is a windowed program, with no console; started from a terminal it still
   writes its log there.
 - In the dev build the launcher runs from a copy (`bin/launcher/`) and starts islands from

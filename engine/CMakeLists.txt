@@ -19,6 +19,7 @@ add_library(archipelago_engine STATIC
   src/render/resources.cpp
   src/render/shader_code.cpp
   src/runtime/app_runtime.cpp
+  src/runtime/cargo_loader.cpp
   src/runtime/headless.cpp
   src/runtime/tuning_loader.cpp
   src/runtime/video_writer.cpp
@@ -30,6 +31,7 @@ add_library(archipelago_engine STATIC
   src/ui/graph_element.cpp
   src/ui/caption.cpp
   src/ui/notices.cpp
+  src/ui/progress_screen.cpp
   src/ui/stats_overlay.cpp
   src/ui/ui.cpp
   src/ui/ui_renderer.cpp
@@ -44,11 +46,11 @@ add_library(archipelago::engine ALIAS archipelago_engine)
 
 target_include_directories(archipelago_engine
   PUBLIC include
-  PRIVATE src "${STB_INCLUDE_DIR}")
+  PRIVATE src "${STB_INCLUDE_DIR}" "${PICOSHA2_INCLUDE_DIR}")
 
 target_link_libraries(archipelago_engine
   PUBLIC glm::glm
-  PRIVATE SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator Jolt::Jolt RmlUi::RmlUi tomlplusplus::tomlplusplus
+  PRIVATE SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator Jolt::Jolt RmlUi::RmlUi tomlplusplus::tomlplusplus CURL::libcurl
           Threads::Threads ${CMAKE_DL_LIBS})
 
 if(ARCHIPELAGO_DEV)

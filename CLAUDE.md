@@ -113,7 +113,7 @@ it's opened. Git keeps every version of a file forever and every clone carries t
 which costs nothing for code but adds a big file's whole size each time it changes.
 
 Layout: `engine/` (shared code), `islands/<slug>/`, `client/` (the app: launcher and
-updating), `builds/`, `tools/` (development tooling), `docs/`. Islands use only the
+updating), `server/` (the Cloudflare Worker), `builds/`, `tools/` (development tooling), `docs/`. Islands use only the
 engine; the engine never uses an island; islands never use each other. CMake enforces it.
 
 ## Development
@@ -127,6 +127,9 @@ engine; the engine never uses an island; islands never use each other. CMake enf
   it as a GitHub release, where installed copies find it. Publishing is outward-facing, so it
   needs the owner's go-ahead each time. Commit and push the release's code first, so its tag
   matches it.
+- An island's big files go in its `downloads/` folder, which git ignores; `node tools/cargo.mjs
+  <slug>` uploads them to R2 and writes the `downloads.toml` that lists them, which git keeps.
+  The dev build uses the folder when it's there, so the island works before any upload.
 - Check your own work without the owner looking: `--headless` renders a frame to a PNG
   (`--stats`, `--debug-menu` and `--time` add the overlay, the menu and frame timings).
 - When motion is the question, show the owner a video, not stills: `--record <seconds>` writes

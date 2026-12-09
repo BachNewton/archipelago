@@ -1,16 +1,5 @@
 # Plan
 
-## Next
-
-8. **Cargo.** Assets too big for git, starting with the Mixamo character for the model
-   island, are stored in Cloudflare R2 under the hash of their contents, so a changed file
-   never replaces one an older copy of the app still expects. Each island's list of its
-   files (names, hashes and sizes) is in git, so a commit pins its assets exactly. A tool
-   uploads what R2 doesn't have yet, and refuses to take the bucket past 8 GB. The app downloads an island's missing files when it's
-   opened, with progress shown, and keeps them; the dev build uses the island's local
-   folder when it's there. Downloads come through a Worker in front of R2, the start of the
-   Worker that later finds players and keeps games and saves.
-
 ## Later phases
 
 9. **Advanced rendering.** Ray tracing and mesh shaders, as upgrades on GPUs that

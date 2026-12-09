@@ -9,6 +9,7 @@
 #include <Velopack.hpp>
 
 #include <charconv>
+#include <cstdlib>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -38,6 +39,23 @@ void connectToTerminal() {
   freopen_s(&ignored, "CONOUT$", "w", stdout);
   freopen_s(&ignored, "CONOUT$", "w", stderr);
 #endif
+}
+
+// Where islands' downloads are kept: a folder of the player's own that isn't copied between
+// machines, since anything in it can be downloaded again.
+std::filesystem::path cargoCache() {
+  std::filesystem::path base;
+#if defined(_WIN32)
+  if (const wchar_t* local = _wgetenv(L"LOCALAPPDATA")) base = std::filesystem::path(local) / std::string(build::studio());
+#else
+  if (const char* cache = std::getenv("XDG_CACHE_HOME"); cache && *cache) {
+    base = cache;
+  } else if (const char* home = std::getenv("HOME")) {
+    base = std::filesystem::path(home) / ".cache";
+  }
+#endif
+  if (base.empty()) base = std::filesystem::temp_directory_path();
+  return base / std::string(build::name()) / "cargo";
 }
 
 constexpr const char* kUsage = R"(Usage: archipelago [options]
@@ -228,6 +246,9 @@ int main(int argc, char** argv) {
     window.icon = {build::window_icon, build::window_icon_size};
     window.fullscreen = arguments->fullscreen;
     window.limitToDisplay = !arguments->uncapped;
+    CargoOptions cargo{std::string(build::cargo()), cargoCache()};
+    window.cargo = cargo;
+    arguments->headlessOptions.cargo = cargo;
     if (island) {
       window.title += " — " + std::string(island->info.name);
       if (arguments->headless) return runHeadless(*island, arguments->headlessOptions);

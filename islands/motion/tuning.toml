@@ -1,0 +1,5 @@
+[camera]
+turn_speed = 1.8        # radians a second, keys held
+stick_turn_speed = 2.4  # radians a second, a stick all the way over
+mouse_turn = 0.006      # radians a pixel, while the right button is held
+zoom_speed = 1.2        # meters a wheel notch or a second of a key or trigger

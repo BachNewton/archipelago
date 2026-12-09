@@ -18,6 +18,8 @@
     "stb",
     "rmlui",
     "tomlplusplus",
+    "curl",
+    "picosha2",
     { "name": "shader-slang", "host": true },
     { "name": "vulkan-validationlayers", "host": true }
   ]
