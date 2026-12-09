@@ -10,7 +10,10 @@ The app: the launcher, and the entry point that runs an island on its own.
 - Updating only happens while the launcher is open: it checks the build's GitHub releases on a
   thread of its own, downloads a newer version, and restarts into it when the player chooses.
   Nothing of the app runs when it's closed. Copies Velopack didn't install (development builds)
-  don't update.
+  don't update. The launcher always says where updating stands, on a line of its own under the
+  islands: quiet while checking, up to date, offline or unable to check, or in a copy that doesn't
+  update, and bright for a new version downloading or ready. With no connection it tries again every half minute; any other
+  failure, such as GitHub refusing for being asked too often, it leaves alone.
 - Islands' downloads are cached in the player's local app data (`%LOCALAPPDATA%\<studio>\<build
   name>\cargo` on Windows, `~/.cache/<build name>/cargo` on Linux), not the roaming profile:
   anything there can be downloaded again.

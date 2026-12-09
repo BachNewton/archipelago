@@ -31,14 +31,16 @@ constexpr const char* kDocument = R"(
 body { width: 100%; height: 100%; color: #e8edf2; }
 #panel { position: absolute; left: 8%; top: 18%; width: 520dp; padding: 24dp 28dp; }
 #heading { display: flex; flex-direction: row; align-items: center; margin-bottom: 20dp; }
-#logo { width: 72dp; height: 72dp; margin-right: 18dp; }
+#logo { width: 72dp; height: 72dp; margin-right: 18dp; flex-shrink: 0; }
 #title { font-size: 34dp; font-weight: bold; color: #ffffff; }
 .kind { font-size: 13dp; font-weight: bold; color: #8fb8e0; margin-top: 14dp; margin-bottom: 6dp; }
 .island { font-size: 20dp; padding: 8dp 12dp; margin-bottom: 4dp; color: #c8d2dc; }
 .island.selected { background-color: #2b5d8f; color: #ffffff; }
 #byline { font-size: 13dp; color: #8893a0; margin-top: 4dp; }
-#update { margin-top: 14dp; font-size: 15dp; color: #ffe29a; }
-#update.ready { padding: 6dp 10dp; background-color: #3a3220; }
+#update { margin-top: 14dp; font-size: 14dp; color: #8893a0; }
+#update.current { color: #9fd8b0; }
+#update.busy { font-size: 15dp; color: #ffe29a; }
+#update.ready { font-size: 15dp; color: #ffe29a; padding: 6dp 10dp; background-color: #3a3220; }
 #status { margin-top: 16dp; min-height: 18dp; font-size: 14dp; color: #9fe8d8; }
 #status.error { color: #ffb0b0; }
 #hint { margin-top: 10dp; font-size: 12dp; color: #8893a0; }
@@ -160,30 +162,49 @@ class Launcher final : public App {
   }
 
  private:
-  // Shows where updating stands. Returns whether an update is ready to restart into.
+  // Shows where updating stands: quietly while there's nothing to do, brightly for a new version.
+  // Returns whether an update is ready to restart into.
   bool showUpdate(const Input& input) {
-    if (!updates_) return false;
+    if (!updates_) {
+#if defined(ARCHIPELAGO_DEV)
+      document_->setText("update", "Development build: doesn't update.");
+#endif
+      return false;
+    }
     bool controller = input.lastDevice() == Device::Controller;
     std::string text;
-    bool ready = false;
-    switch (updates_->state()) {
-      case Updates::State::Downloading:
-        text = std::format("Downloading version {}: {}%", updates_->newVersion(), updates_->progress());
+    const char* look = "";
+    Updates::State state = updates_->state();
+    switch (state) {
+      case Updates::State::Checking:
+        text = "Checking for updates…";
         break;
-      case Updates::State::Ready:
-        text = std::format("Version {} is ready. {} to restart into it.", updates_->newVersion(),
-                           controller ? "Press Y" : "Press U or click here");
-        ready = true;
+      case Updates::State::UpToDate:
+        text = "✓ Up to date";
+        look = "current";
+        break;
+      case Updates::State::Offline:
+        text = "Offline: updates are checked once you're connected.";
         break;
       case Updates::State::Failed:
         text = "Couldn't check for updates.";
         break;
-      default:
+      case Updates::State::Downloading:
+        text = std::format("Downloading version {}: {}%", updates_->newVersion(), updates_->progress());
+        look = "busy";
+        break;
+      case Updates::State::Ready:
+        text = std::format("Version {} is ready. {} to restart into it.", updates_->newVersion(),
+                           controller ? "Press Y" : "Press U or click here");
+        look = "ready";
+        break;
+      case Updates::State::NotInstalled:
+        text = "Not installed: this copy doesn't update.";
         break;
     }
     document_->setText("update", text);
-    document_->setClass("update", "ready", ready);
-    return ready;
+    for (const char* name : {"current", "busy", "ready"}) document_->setClass("update", name, std::string_view(look) == name);
+    return state == Updates::State::Ready;
   }
 
   static std::string name(std::size_t index) { return std::string(build::islands()[index].info.name); }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -15,11 +16,12 @@ namespace archipelago {
 // Keeps an installed app up to date, only while the launcher is open: nothing runs when the app
 // is closed. On creation it checks the build's GitHub releases, on a thread of its own so the
 // launcher never waits for the network, and downloads any newer version; restartIntoUpdate()
-// then applies it when the player chooses. A copy Velopack didn't install (a development build)
-// doesn't update.
+// then applies it when the player chooses. With no connection it tries again every half minute,
+// until it gets through or the launcher closes. A copy Velopack didn't install (a development
+// build) doesn't update.
 class Updates {
  public:
-  enum class State { NotInstalled, Checking, UpToDate, Downloading, Ready, Failed };
+  enum class State { NotInstalled, Checking, UpToDate, Offline, Downloading, Ready, Failed };
 
   explicit Updates(std::string repository);
   ~Updates();
@@ -37,12 +39,16 @@ class Updates {
 
  private:
   void run(std::string repository);
+  // Checks once. Returns false when there was no connection, to try again.
+  bool check(const std::string& repository);
 
   mutable std::mutex mutex_;
   State state_ = State::Checking;
   std::string newVersion_;
   int progress_ = 0;
   std::string problem_;
+  bool stopping_ = false;
+  std::condition_variable stop_;
   std::unique_ptr<Velopack::UpdateManager> manager_;
   std::unique_ptr<Velopack::UpdateInfo> update_;
   std::thread thread_;
