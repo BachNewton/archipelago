@@ -14,6 +14,10 @@ not by tuning: a choice of look or feel comes as a few complete alternatives, sh
 the same view in the same light, and the owner picks one. Live sliders and many options
 overwhelm, and small steps hide how far a change has gone.
 
+Doesn't make art: an island's art is either free assets found online or made by Claude,
+in code or as files. So the engine reads the formats free assets come in, and art Claude
+makes is in a form Claude can write and the owner can judge by seeing it.
+
 ## How we work
 
 - Refactor whenever the result is better; how things are is never a reason to keep them.
@@ -80,6 +84,9 @@ controller, designed in from the start.
 - Velopack for installing and updating: publishing never means sending players anything;
   an installed app sees it's out of date and updates in one click. Its C++ library comes
   from Velopack's releases, not vcpkg.
+- 3D models are read in the format they come in, with no conversion step: FBX (what Mixamo
+  gives) through ufbx, fetched from its own repository since vcpkg doesn't have it; glTF
+  joins when the first island has a glTF file.
 - Multiplayer: in real time or turn by turn, usually 2 to 6 players, 15 at most. It must
   just work with no setup and cost nothing to run. In real time, one player hosts and
   others join, peer to peer with a relay fallback; the library is chosen when it's built.

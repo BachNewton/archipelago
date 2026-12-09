@@ -20,4 +20,9 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
   cache download first, on a progress screen of their own that retries every few seconds and
   quits on Escape or Back; headless runs download them and fail at the first error. Each file
   is checked against its SHA-256 before it goes in the cache, where it's named by that hash.
+- `assets::loadModel` reads a model file into meshes and materials. A material is up to three
+  pictures (color, normal map, shine) as FBX's Phong shading has them; normal maps need no
+  tangents, which the shader works out per pixel, and their green points toward the picture's
+  top. A cut-out material's edges are smoothed by multisampling, not blending, so they need no
+  sorting.
 - `tests/convex_cutting.cpp` checks cutting convex solids: run it after touching `geometry/`.

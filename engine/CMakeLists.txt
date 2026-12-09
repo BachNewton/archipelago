@@ -3,6 +3,7 @@ find_program(ARCHIPELAGO_SLANGC slangc
   NO_DEFAULT_PATH REQUIRED)
 
 add_library(archipelago_engine STATIC
+  src/assets/model_file.cpp
   src/core/dialog.cpp
   src/core/process.cpp
   src/geometry/convex.cpp
@@ -50,7 +51,7 @@ target_include_directories(archipelago_engine
 
 target_link_libraries(archipelago_engine
   PUBLIC glm::glm
-  PRIVATE SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator Jolt::Jolt RmlUi::RmlUi tomlplusplus::tomlplusplus CURL::libcurl
+  PRIVATE SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator Jolt::Jolt RmlUi::RmlUi tomlplusplus::tomlplusplus CURL::libcurl ufbx::ufbx
           Threads::Threads ${CMAKE_DL_LIBS})
 
 if(ARCHIPELAGO_DEV)

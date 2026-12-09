@@ -43,9 +43,31 @@ struct Mesh {
   struct Vertex {
     glm::vec3 position;
     glm::vec3 normal;
+    glm::vec2 uv{0.0f};  // where on its material's pictures: (0, 0) at their top left, (1, 1) at the bottom right
   };
   std::vector<Vertex> vertices;
   std::vector<std::uint32_t> indices;  // three per triangle, counter-clockwise seen from outside
+};
+
+// A picture wrapped onto meshes by their vertices' uv. Like a Mesh, one Texture is shared by
+// everything that uses it, and the renderer keeps its copy on the GPU while it exists.
+struct Texture {
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  std::vector<std::uint8_t> rgba;  // row by row from the top
+  bool color = true;               // a picture of colors, in sRGB; false for data, such as a normal map
+};
+
+// What a surface is made of, from pictures. Any picture left out changes nothing: without a color
+// picture the surface is the model's color, without a normal map it's as smooth as its mesh, and
+// without a shine picture its highlight is shineColor everywhere.
+struct Material {
+  std::shared_ptr<const Texture> color;   // times the model's color
+  std::shared_ptr<const Texture> normal;  // which way the surface faces at each point, green toward the picture's top
+  std::shared_ptr<const Texture> shine;   // times shineColor: how brightly each point reflects the sun
+  glm::vec3 shineColor{0.0f};             // linear RGB; black for no highlight
+  float shininess = 20.0f;                // how tight the highlight is: 2 is a broad sheen, 100 a pinpoint
+  bool cutout = false;                    // where the color picture's alpha is below a half, there's no surface
 };
 
 // A mesh placed, rotated and sized by its transform.
@@ -54,6 +76,7 @@ struct Model {
   glm::mat4 transform{1.0f};
   glm::vec3 color{0.8f};  // linear RGB; above 1 on a glowing surface for extra brightness
   Surface surface = Surface::Plain;
+  std::shared_ptr<const Material> material;  // none for a plain surface
 };
 
 // A unit cube, placed, rotated and sized by its transform.

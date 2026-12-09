@@ -40,6 +40,8 @@ class Gpu {
   // Windows' identifier for the GPU's adapter, when the driver reports it (8 bytes).
   const std::optional<std::array<std::uint8_t, 8>>& luid() const { return luid_; }
   bool validating() const { return validating_; }
+  // How much textures seen at a slant are sharpened (anisotropic filtering); 1 when the GPU can't.
+  float anisotropy() const { return anisotropy_; }
   std::uint32_t validationErrors() const { return validationErrors_.load(); }
 
   // Records commands with `record`, runs them and waits for them to finish.
@@ -59,6 +61,7 @@ class Gpu {
   std::uint32_t vendorId_ = 0;
   std::optional<std::array<std::uint8_t, 8>> luid_;
   bool validating_ = false;
+  float anisotropy_ = 1.0f;
   std::atomic<std::uint32_t> validationErrors_{0};
 };
 

@@ -201,6 +201,12 @@ void Gpu::createDevice(VkSurfaceKHR surface) {
   enable13.dynamicRendering = VK_TRUE;
   enable13.synchronization2 = VK_TRUE;
   VkPhysicalDeviceFeatures2 enable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &enable13};
+  VkPhysicalDeviceFeatures available;
+  vkGetPhysicalDeviceFeatures(physicalDevice_, &available);
+  if (available.samplerAnisotropy) {
+    enable.features.samplerAnisotropy = VK_TRUE;
+    anisotropy_ = std::min(8.0f, properties.properties.limits.maxSamplerAnisotropy);
+  }
 
   std::vector<const char*> extensions;
   if (surface) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);

@@ -1,7 +1,7 @@
-// A character made with Adobe Mixamo, standing on a floor to orbit around. Its files arrive with
-// the island's downloads; until the model can be drawn, a person-sized block stands in for it,
-// and a panel lists what was downloaded.
+// A character made with Adobe Mixamo, standing on a floor to orbit around, with a panel saying
+// what the model holds. Its file arrives with the island's downloads.
 
+#include <archipelago/assets/model_file.hpp>
 #include <archipelago/engine/island.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -17,6 +17,7 @@ namespace {
 using namespace input;
 
 constexpr glm::vec3 kTarget{0.0f, 1.0f, 0.0f};
+constexpr const char* kCharacter = "Exo Gray.fbx";
 
 constexpr const char* kPanel = R"(
 <rml>
@@ -25,25 +26,18 @@ constexpr const char* kPanel = R"(
 body { width: 100%; height: 100%; font-size: 13dp; pointer-events: none; }
 #panel { position: absolute; left: 16dp; top: 16dp; padding: 10dp 14dp; background-color: #10151ce0; color: #e8eef5; }
 #title { font-weight: bold; margin-bottom: 6dp; }
-.where { color: #a9b6c4; }
+#details { color: #a9b6c4; }
 </style>
 </head>
-<body><div id="panel"><div id="title">Downloaded files</div><div id="files"></div></div></body>
+<body><div id="panel"><div id="title">Exo Gray</div><div id="details"></div></div></body>
 </rml>
 )";
 
-std::string escape(const std::string& text) {
-  std::string out;
-  for (char c : text) {
-    if (c == '<') {
-      out += "&lt;";
-    } else if (c == '&') {
-      out += "&amp;";
-    } else {
-      out += c;
-    }
-  }
-  return out;
+// A count with its thousands apart: 33,632.
+std::string count(std::size_t value) {
+  std::string digits = std::to_string(value);
+  for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) digits.insert(static_cast<std::size_t>(at), ",");
+  return digits;
 }
 
 class Motion final : public Island {
@@ -64,12 +58,9 @@ class Motion final : public Island {
                                    TriggerPair{ControllerTrigger::Right, ControllerTrigger::Left, 1.0f}});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
 
-    std::string rows;
-    for (const Cargo::File& file : context.cargo().files()) {
-      rows += std::format("<div>{} <span class=\"where\">{:.1f} MB, in {}</span></div>", escape(file.path),
-                          static_cast<double>(file.size) / 1e6, escape(file.location.parent_path().string()));
-    }
-    context.ui().load(kPanel).setMarkup("files", rows);
+    model_ = assets::loadModel(context.cargo().path(kCharacter));
+    context.ui().load(kPanel).setMarkup(
+        "details", std::format("{} triangles, {} bones, {} pictures", count(model_.triangles), count(model_.bones), count(model_.textures)));
   }
 
   void update(IslandContext& context, float) override {
@@ -90,17 +81,16 @@ class Motion final : public Island {
     scene.camera.position = kTarget + distance_ * glm::vec3(std::sin(yaw_) * std::cos(pitch_), std::sin(pitch_),
                                                              std::cos(yaw_) * std::cos(pitch_));
     scene.shadows = true;
-    scene.shadowDistance = 20.0f;
+    scene.shadowDistance = 10.0f;
     scene.boxes.push_back({glm::scale(glm::translate(glm::mat4(1.0f), {0.0f, -0.05f, 0.0f}), {20.0f, 0.1f, 20.0f}),
                            glm::vec3(0.35f), render::Surface::Checkered});
-    // The stand-in: about a person's height, width and depth.
-    scene.boxes.push_back({glm::scale(glm::translate(glm::mat4(1.0f), {0.0f, 0.9f, 0.0f}), {0.5f, 1.8f, 0.3f}),
-                           glm::vec3(0.55f, 0.57f, 0.6f), render::Surface::Plain});
+    for (const render::Model& part : model_.parts) scene.models.push_back(part);
   }
 
  private:
   float turnSpeed_ = 1.8f, stickTurnSpeed_ = 2.4f, mouseTurn_ = 0.006f, zoomSpeed_ = 1.2f;
   float yaw_ = 0.5f, pitch_ = 0.25f, distance_ = 4.5f;
+  assets::ModelFile model_;
   Axis2DAction lookMouse_, lookKeys_, lookStick_;
   AxisAction zoom_;
   ButtonAction quit_;

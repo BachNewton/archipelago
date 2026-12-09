@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <stdexcept>
+#include <tuple>
 
 
 namespace archipelago::render {
@@ -57,6 +59,55 @@ glm::mat4 shadowMatrixFor(const Renderer::ShadowArea& area) {
 struct SkyPushConstants {
   glm::vec4 settings;  // x: stars on; y: a pixel's height in radians
 };
+
+// Matches MaterialConstants in the lit shader: what a material says beyond its pictures.
+struct MaterialConstants {
+  glm::vec4 shine;     // rgb: shineColor; w: shininess
+  glm::vec4 settings;  // x: 1 when cut out; y: 1 with a normal map
+};
+
+MaterialConstants constantsOf(const Material& material) {
+  return {glm::vec4(material.shineColor, material.shininess),
+          glm::vec4(material.cutout ? 1.0f : 0.0f, material.normal ? 1.0f : 0.0f, 0.0f, 0.0f)};
+}
+
+constexpr std::uint32_t kMaterialsPerPool = 64;
+
+// A picture of one texel, for what a material leaves out.
+std::shared_ptr<const Texture> onePixel(glm::u8vec4 rgba, bool color) {
+  auto texture = std::make_shared<Texture>();
+  texture->width = 1;
+  texture->height = 1;
+  texture->rgba = {rgba.r, rgba.g, rgba.b, rgba.a};
+  texture->color = color;
+  return texture;
+}
+
+std::uint32_t mipLevels(std::uint32_t width, std::uint32_t height) {
+  std::uint32_t levels = 1;
+  while ((std::max(width, height) >> levels) > 0) ++levels;
+  return levels;
+}
+
+void levelBarrier(VkCommandBuffer commands, VkImage image, std::uint32_t level, std::uint32_t levelCount, VkImageLayout from,
+                  VkImageLayout to, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
+                  VkAccessFlags2 dstAccess) {
+  VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+  barrier.srcStageMask = srcStage;
+  barrier.srcAccessMask = srcAccess;
+  barrier.dstStageMask = dstStage;
+  barrier.dstAccessMask = dstAccess;
+  barrier.oldLayout = from;
+  barrier.newLayout = to;
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.image = image;
+  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, levelCount, 0, 1};
+  VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+  dependency.imageMemoryBarrierCount = 1;
+  dependency.pImageMemoryBarriers = &barrier;
+  vkCmdPipelineBarrier2(commands, &dependency);
+}
 
 float surfaceCode(Surface surface) {
   switch (surface) {
@@ -137,10 +188,14 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   samples_ = (supported & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
 
   cube_ = buildCube();
+  auto plain = std::make_shared<Material>();
+  plain->color = onePixel({255, 255, 255, 255}, true);
+  plain_ = plain;
   createShadowMap();
   createRockNoise();
   createFrameData();
-  createLitPipeline(shaderCode("lit"));
+  createMaterials();
+  createLitPipelines(shaderCode("lit"));
   createSkyPipeline(shaderCode("sky"));
   createTargets();
 }
@@ -154,24 +209,27 @@ Renderer::~Renderer() {
     destroyBuffer(gpu_, mesh.vertices);
     destroyBuffer(gpu_, mesh.indices);
   }
+  for (auto& [key, texture] : textures_) destroyImage(gpu_, texture.image);
   for (Retired& old : retired_) {
-    destroyBuffer(gpu_, old.mesh.vertices);
-    destroyBuffer(gpu_, old.mesh.indices);
+    old.set = VK_NULL_HANDLE;  // freed with its pool, below
+    release(old);
   }
   VkDevice device = gpu_.device();
   destroyImage(gpu_, shadowMap_);
   destroyImage(gpu_, rockNoise_);
-  for (VkSampler sampler : {shadowSampler_, rockSampler_}) {
+  for (VkSampler sampler : {shadowSampler_, rockSampler_, materialSampler_}) {
     if (sampler) vkDestroySampler(device, sampler, nullptr);
   }
-  for (VkPipeline pipeline : {litPipeline_, skyPipeline_, shadowPipeline_}) {
-    if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
-  }
+  destroyLitPipelines();
+  if (skyPipeline_) vkDestroyPipeline(device, skyPipeline_, nullptr);
   for (VkPipelineLayout layout : {litLayout_, skyLayout_}) {
     if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
   }
+  for (VkDescriptorPool pool : materialPools_) vkDestroyDescriptorPool(device, pool, nullptr);
   if (descriptorPool_) vkDestroyDescriptorPool(device, descriptorPool_, nullptr);
-  if (frameLayout_) vkDestroyDescriptorSetLayout(device, frameLayout_, nullptr);
+  for (VkDescriptorSetLayout layout : {frameLayout_, materialLayout_}) {
+    if (layout) vkDestroyDescriptorSetLayout(device, layout, nullptr);
+  }
 }
 
 void Renderer::resize(VkExtent2D size) {
@@ -208,10 +266,11 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
   if (mode_ == Mode::InterfaceOnly) return;
   vkDeviceWaitIdle(gpu_.device());
   if (name == "lit") {
-    vkDestroyPipeline(gpu_.device(), litPipeline_, nullptr);
-    vkDestroyPipeline(gpu_.device(), shadowPipeline_, nullptr);
+    destroyLitPipelines();
     litPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Lit);
+    litCutoutPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::LitCutout);
     shadowPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Shadow);
+    shadowCutoutPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::ShadowCutout);
   } else if (name == "sky") {
     vkDestroyPipeline(gpu_.device(), skyPipeline_, nullptr);
     skyPipeline_ = createPipeline(spirv, skyLayout_, PipelineKind::Sky);
@@ -352,13 +411,50 @@ void Renderer::createRockNoise() {
   check(vkCreateSampler(gpu_.device(), &samplerInfo, nullptr, &rockSampler_), "Creating the rock noise's sampler");
 }
 
-void Renderer::createLitPipeline(std::span<const std::uint32_t> spirv) {
+// Each material's pictures are a descriptor set of their own: color, normal map and shine.
+void Renderer::createMaterials() {
+  VkDescriptorSetLayoutBinding bindings[3];
+  for (std::uint32_t i = 0; i < 3; ++i) {
+    bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+  }
+  VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  layoutInfo.bindingCount = 3;
+  layoutInfo.pBindings = bindings;
+  check(vkCreateDescriptorSetLayout(gpu_.device(), &layoutInfo, nullptr, &materialLayout_), "Creating the material layout");
+
+  VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  samplerInfo.magFilter = VK_FILTER_LINEAR;
+  samplerInfo.minFilter = VK_FILTER_LINEAR;
+  samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+  samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  samplerInfo.anisotropyEnable = gpu_.anisotropy() > 1.0f ? VK_TRUE : VK_FALSE;
+  samplerInfo.maxAnisotropy = gpu_.anisotropy();
+  samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+  check(vkCreateSampler(gpu_.device(), &samplerInfo, nullptr, &materialSampler_), "Creating the material sampler");
+}
+
+void Renderer::createLitPipelines(std::span<const std::uint32_t> spirv) {
+  VkDescriptorSetLayout setLayouts[] = {frameLayout_, materialLayout_};
+  VkPushConstantRange pushRange{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(MaterialConstants)};
   VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-  layoutInfo.setLayoutCount = 1;
-  layoutInfo.pSetLayouts = &frameLayout_;
+  layoutInfo.setLayoutCount = 2;
+  layoutInfo.pSetLayouts = setLayouts;
+  layoutInfo.pushConstantRangeCount = 1;
+  layoutInfo.pPushConstantRanges = &pushRange;
   check(vkCreatePipelineLayout(gpu_.device(), &layoutInfo, nullptr, &litLayout_), "Creating the lit pipeline layout");
   litPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Lit);
+  litCutoutPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::LitCutout);
   shadowPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::Shadow);
+  shadowCutoutPipeline_ = createPipeline(spirv, litLayout_, PipelineKind::ShadowCutout);
+}
+
+void Renderer::destroyLitPipelines() {
+  for (VkPipeline* pipeline : {&litPipeline_, &litCutoutPipeline_, &shadowPipeline_, &shadowCutoutPipeline_}) {
+    if (*pipeline) vkDestroyPipeline(gpu_.device(), *pipeline, nullptr);
+    *pipeline = VK_NULL_HANDLE;
+  }
 }
 
 void Renderer::createSkyPipeline(std::span<const std::uint32_t> spirv) {
@@ -374,10 +470,13 @@ void Renderer::createSkyPipeline(std::span<const std::uint32_t> spirv) {
 
 // The lit pipeline draws instanced meshes with depth; the shadow pipeline draws the same into the
 // shadow map, depth only; the sky pipeline draws one screen-covering triangle behind everything,
-// from no vertex data.
+// from no vertex data. Their cut-out versions leave out the parts of a surface its color picture
+// makes transparent: the shadow one by discarding them, the lit one by covering only some of a
+// pixel's samples at the edges, which smooths them like any other edge.
 VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, PipelineKind kind) {
   bool scene = kind != PipelineKind::Sky;
-  bool shadow = kind == PipelineKind::Shadow;
+  bool shadow = kind == PipelineKind::Shadow || kind == PipelineKind::ShadowCutout;
+  bool cutout = kind == PipelineKind::LitCutout || kind == PipelineKind::ShadowCutout;
   VkDevice device = gpu_.device();
 
   VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -389,7 +488,8 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module,
                shadow ? "shadowVertex" : "vertexMain", nullptr};
-  stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module, "fragmentMain", nullptr};
+  stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module,
+               shadow ? "shadowFragment" : "fragmentMain", nullptr};
 
   VkVertexInputBindingDescription bindings[] = {
       {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
@@ -398,17 +498,18 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   VkVertexInputAttributeDescription attributes[] = {
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
       {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
-      {2, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
-      {3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
-      {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
-      {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
-      {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Instance, color)},
+      {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
+      {3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+      {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+      {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
+      {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
+      {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Instance, color)},
   };
   VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
   if (scene) {
     vertexInput.vertexBindingDescriptionCount = 2;
     vertexInput.pVertexBindingDescriptions = bindings;
-    vertexInput.vertexAttributeDescriptionCount = 7;
+    vertexInput.vertexAttributeDescriptionCount = 8;
     vertexInput.pVertexAttributeDescriptions = attributes;
   }
 
@@ -433,6 +534,7 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
 
   VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
   multisample.rasterizationSamples = shadow ? VK_SAMPLE_COUNT_1_BIT : samples_;
+  multisample.alphaToCoverageEnable = cutout && !shadow ? VK_TRUE : VK_FALSE;
 
   VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   depth.depthTestEnable = VK_TRUE;
@@ -440,8 +542,9 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   depth.depthCompareOp = scene ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_LESS_OR_EQUAL;
 
   VkPipelineColorBlendAttachmentState blendAttachment{};
-  blendAttachment.colorWriteMask =
-      VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  // A cut-out surface's alpha only says how much of the pixel it covers; the picture stays opaque.
+  blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                                   (cutout ? 0 : VK_COLOR_COMPONENT_A_BIT);
   VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
   blend.attachmentCount = 1;
   blend.pAttachments = &blendAttachment;
@@ -459,7 +562,7 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
 
   VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   info.pNext = &rendering;
-  info.stageCount = shadow ? 1 : 2;
+  info.stageCount = kind == PipelineKind::Shadow ? 1 : 2;
   info.pStages = stages;
   info.pVertexInputState = &vertexInput;
   info.pInputAssemblyState = &inputAssembly;
@@ -490,11 +593,76 @@ Renderer::GpuMesh Renderer::upload(const Mesh& mesh) {
   return copy;
 }
 
+// Records copying a texture to the GPU into `commands`, then making its smaller versions from it,
+// each half the size of the one before. The copy's staging buffer is retired with this recording.
+GpuImage Renderer::upload(VkCommandBuffer commands, const Texture& texture) {
+  if (texture.width == 0 || texture.height == 0 || texture.rgba.size() != std::size_t{texture.width} * texture.height * 4) {
+    throw std::runtime_error("A texture's pixels don't match its size");
+  }
+  std::uint32_t levels = mipLevels(texture.width, texture.height);
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  info.imageType = VK_IMAGE_TYPE_2D;
+  info.format = texture.color ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+  info.extent = {texture.width, texture.height, 1};
+  info.mipLevels = levels;
+  info.arrayLayers = 1;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VmaAllocationCreateInfo allocation{};
+  allocation.usage = VMA_MEMORY_USAGE_AUTO;
+  GpuImage image;
+  check(vmaCreateImage(gpu_.allocator(), &info, &allocation, &image.image, &image.allocation, nullptr), "Creating a texture");
+  VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  viewInfo.image = image.image;
+  viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  viewInfo.format = info.format;
+  viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
+  check(vkCreateImageView(gpu_.device(), &viewInfo, nullptr, &image.view), "Creating a texture's view");
+
+  GpuBuffer staging = createBuffer(gpu_, texture.rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  std::memcpy(staging.mapped, texture.rgba.data(), texture.rgba.size());
+  flush(gpu_, staging);
+
+  constexpr VkPipelineStageFlags2 transfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+  levelBarrier(commands, image.image, 0, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE,
+               VK_ACCESS_2_NONE, transfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy region{};
+  region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  region.imageExtent = info.extent;
+  vkCmdCopyBufferToImage(commands, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+  auto width = static_cast<std::int32_t>(texture.width);
+  auto height = static_cast<std::int32_t>(texture.height);
+  for (std::uint32_t level = 1; level < levels; ++level) {
+    levelBarrier(commands, image.image, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, transfer,
+                 VK_ACCESS_2_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_2_TRANSFER_READ_BIT);
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+    blit.srcOffsets[1] = {width, height, 1};
+    width = std::max(width / 2, 1);
+    height = std::max(height / 2, 1);
+    blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+    blit.dstOffsets[1] = {width, height, 1};
+    vkCmdBlitImage(commands, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                   VK_FILTER_LINEAR);
+  }
+  // Every level but the last was a blit's source by now.
+  if (levels > 1) {
+    levelBarrier(commands, image.image, 0, levels - 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 transfer, VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  }
+  levelBarrier(commands, image.image, levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, transfer,
+               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  retire({recordings_, {staging}});
+  return image;
+}
+
 const Renderer::GpuMesh& Renderer::gpuMesh(const std::shared_ptr<const Mesh>& mesh) {
   auto found = meshes_.find(mesh.get());
   // A mesh at the same address as one that's gone is a different mesh.
   if (found != meshes_.end() && found->second.mesh.lock() != mesh) {
-    retired_.push_back({std::move(found->second), recordings_});
+    retire({recordings_, {found->second.vertices, found->second.indices}});
     meshes_.erase(found);
     found = meshes_.end();
   }
@@ -506,25 +674,107 @@ const Renderer::GpuMesh& Renderer::gpuMesh(const std::shared_ptr<const Mesh>& me
   return found->second;
 }
 
-// Meshes that no longer exist give up their GPU copies, once no frame in flight can still be drawing them.
-void Renderer::retireMeshes() {
-  for (auto it = meshes_.begin(); it != meshes_.end();) {
-    if (it->second.mesh.expired()) {
-      retired_.push_back({std::move(it->second), recordings_});
-      it = meshes_.erase(it);
-    } else {
-      ++it;
+const Renderer::GpuTexture& Renderer::gpuTexture(VkCommandBuffer commands, const std::shared_ptr<const Texture>& texture) {
+  auto found = textures_.find(texture.get());
+  if (found != textures_.end() && found->second.texture.lock() != texture) {
+    retire({recordings_, {}, found->second.image});
+    textures_.erase(found);
+    found = textures_.end();
+  }
+  if (found == textures_.end()) {
+    found = textures_.emplace(texture.get(), GpuTexture{texture, upload(commands, *texture)}).first;
+  }
+  return found->second;
+}
+
+const Renderer::GpuMaterial& Renderer::gpuMaterial(VkCommandBuffer commands, const std::shared_ptr<const Material>& material) {
+  auto found = materials_.find(material.get());
+  if (found != materials_.end() && found->second.material.lock() != material) {
+    retire({recordings_, {}, {}, found->second.pool, found->second.set});
+    materials_.erase(found);
+    found = materials_.end();
+  }
+  if (found != materials_.end()) return found->second;
+
+  // What the material leaves out is the plain material's: white, a flat normal and full shine,
+  // which shineColor then sets.
+  static const std::shared_ptr<const Texture> flat = onePixel({128, 128, 255, 255}, false);
+  static const std::shared_ptr<const Texture> white = onePixel({255, 255, 255, 255}, false);
+  const std::shared_ptr<const Texture>* pictures[] = {material->color ? &material->color : &plain_->color,
+                                                      material->normal ? &material->normal : &flat,
+                                                      material->shine ? &material->shine : &white};
+  VkDescriptorImageInfo images[3];
+  for (int i = 0; i < 3; ++i) images[i] = {materialSampler_, gpuTexture(commands, *pictures[i]).image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+
+  GpuMaterial copy;
+  copy.material = material;
+  VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocateInfo.descriptorSetCount = 1;
+  allocateInfo.pSetLayouts = &materialLayout_;
+  for (VkDescriptorPool pool : materialPools_) {
+    allocateInfo.descriptorPool = pool;
+    if (vkAllocateDescriptorSets(gpu_.device(), &allocateInfo, &copy.set) == VK_SUCCESS) {
+      copy.pool = pool;
+      break;
     }
   }
+  if (!copy.set) {
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaterialsPerPool * 3};
+    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    poolInfo.maxSets = kMaterialsPerPool;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &size;
+    check(vkCreateDescriptorPool(gpu_.device(), &poolInfo, nullptr, &copy.pool), "Creating a material pool");
+    materialPools_.push_back(copy.pool);
+    allocateInfo.descriptorPool = copy.pool;
+    check(vkAllocateDescriptorSets(gpu_.device(), &allocateInfo, &copy.set), "Allocating a material");
+  }
+  VkWriteDescriptorSet writes[3];
+  for (std::uint32_t i = 0; i < 3; ++i) {
+    writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    writes[i].dstSet = copy.set;
+    writes[i].dstBinding = i;
+    writes[i].descriptorCount = 1;
+    writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[i].pImageInfo = &images[i];
+  }
+  vkUpdateDescriptorSets(gpu_.device(), 3, writes, 0, nullptr);
+  return materials_.emplace(material.get(), copy).first->second;
+}
+
+void Renderer::retire(Retired resources) { retired_.push_back(std::move(resources)); }
+
+void Renderer::release(Retired& resources) {
+  for (GpuBuffer& buffer : resources.buffers) destroyBuffer(gpu_, buffer);
+  destroyImage(gpu_, resources.image);
+  if (resources.set) vkFreeDescriptorSets(gpu_.device(), resources.pool, 1, &resources.set);
+}
+
+// Meshes, textures and materials that no longer exist give up their GPU copies, once no frame in
+// flight can still be drawing them. A material goes before its pictures, which it keeps alive.
+void Renderer::retireUnused() {
+  std::erase_if(materials_, [&](auto& entry) {
+    if (!entry.second.material.expired()) return false;
+    retire({recordings_, {}, {}, entry.second.pool, entry.second.set});
+    return true;
+  });
+  std::erase_if(meshes_, [&](auto& entry) {
+    if (!entry.second.mesh.expired()) return false;
+    retire({recordings_, {entry.second.vertices, entry.second.indices}});
+    return true;
+  });
+  std::erase_if(textures_, [&](auto& entry) {
+    if (!entry.second.texture.expired()) return false;
+    retire({recordings_, {}, entry.second.image});
+    return true;
+  });
   std::erase_if(retired_, [&](Retired& old) {
     if (recordings_ - old.at <= kFramesInFlight) return false;
-    destroyBuffer(gpu_, old.mesh.vertices);
-    destroyBuffer(gpu_, old.mesh.indices);
+    release(old);
     return true;
   });
 }
-
-
 
 void Renderer::recordInterfaceOnly(VkCommandBuffer commands, const Scene& scene, const Overlay& overlay) {
   imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -560,19 +810,23 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     return;
   }
   ++recordings_;
-  retireMeshes();
+  retireUnused();
 
-  // This frame's instances, grouped by mesh: the boxes first, then each mesh's models together.
+  // This frame's instances, grouped by mesh and material: the boxes first, then the models drawn
+  // with each mesh and material together. Any new textures are copied to the GPU on the way.
   struct Batch {
     const GpuMesh* mesh;
+    VkDescriptorSet material;
+    MaterialConstants constants;
     std::uint32_t first;
     std::uint32_t count;
   };
   std::vector<Batch> batches;
   std::vector<Instance> instanceList;
   instanceList.reserve(scene.boxes.size() + scene.models.size());
+  VkDescriptorSet plainSet = gpuMaterial(commands, plain_).set;
   if (!scene.boxes.empty()) {
-    batches.push_back({&gpuMesh(cube_), 0, static_cast<std::uint32_t>(scene.boxes.size())});
+    batches.push_back({&gpuMesh(cube_), plainSet, constantsOf(*plain_), 0, static_cast<std::uint32_t>(scene.boxes.size())});
     for (const Box& box : scene.boxes) instanceList.push_back(instanceOf(box.transform, box.color, box.surface));
   }
   std::vector<const Model*> models;
@@ -580,13 +834,39 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   for (const Model& model : scene.models) {
     if (model.mesh && !model.mesh->indices.empty()) models.push_back(&model);
   }
-  std::ranges::stable_sort(models, {}, [](const Model* model) { return model->mesh.get(); });
+  auto sameBatch = [](const Model* model) { return std::tuple(model->material.get(), model->mesh.get()); };
+  std::ranges::stable_sort(models, {}, sameBatch);
   for (std::size_t i = 0; i < models.size();) {
     std::size_t end = i;
-    while (end < models.size() && models[end]->mesh == models[i]->mesh) ++end;
-    batches.push_back({&gpuMesh(models[i]->mesh), static_cast<std::uint32_t>(instanceList.size()), static_cast<std::uint32_t>(end - i)});
+    while (end < models.size() && sameBatch(models[end]) == sameBatch(models[i])) ++end;
+    const std::shared_ptr<const Material>& material = models[i]->material ? models[i]->material : plain_;
+    batches.push_back({&gpuMesh(models[i]->mesh), gpuMaterial(commands, material).set, constantsOf(*material),
+                       static_cast<std::uint32_t>(instanceList.size()), static_cast<std::uint32_t>(end - i)});
     for (; i < end; ++i) instanceList.push_back(instanceOf(models[i]->transform, models[i]->color, models[i]->surface));
   }
+
+  // Draws every batch with `pipeline`, or `cutoutPipeline` for those whose material is cut out.
+  auto drawBatches = [&](VkPipeline pipeline, VkPipeline cutoutPipeline, VkDescriptorSet frameSet, const GpuBuffer& instances) {
+    VkPipeline bound = VK_NULL_HANDLE;
+    for (const Batch& batch : batches) {
+      VkPipeline wanted = batch.constants.settings.x > 0.5f ? cutoutPipeline : pipeline;
+      if (wanted != bound) {
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
+        if (bound == VK_NULL_HANDLE) {
+          vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &frameSet, 0, nullptr);
+        }
+        bound = wanted;
+      }
+      vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &batch.material, 0, nullptr);
+      vkCmdPushConstants(commands, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(MaterialConstants),
+                         &batch.constants);
+      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer};
+      VkDeviceSize offsets[] = {0, 0};
+      vkCmdBindVertexBuffers(commands, 0, 2, vertexBuffers, offsets);
+      vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+      vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
+    }
+  };
 
   // Growing the buffer when the scene outgrows it.
   GpuBuffer& instances = instances_[frame % kFramesInFlight];
@@ -658,15 +938,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     VkRect2D shadowScissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
     vkCmdSetViewport(commands, 0, 1, &shadowViewport);
     vkCmdSetScissor(commands, 0, 1, &shadowScissor);
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &frameSet, 0, nullptr);
-    for (const Batch& batch : batches) {
-      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer};
-      VkDeviceSize offsets[] = {0, 0};
-      vkCmdBindVertexBuffers(commands, 0, 2, vertexBuffers, offsets);
-      vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-      vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
-    }
+    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances);
     vkCmdEndRendering(commands);
     imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -727,17 +999,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
 
-  if (!batches.empty()) {
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litPipeline_);
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &frameSet, 0, nullptr);
-    for (const Batch& batch : batches) {
-      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer};
-      VkDeviceSize offsets[] = {0, 0};
-      vkCmdBindVertexBuffers(commands, 0, 2, vertexBuffers, offsets);
-      vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-      vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
-    }
-  }
+  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances);
 
   // The sky last, so it's shaded only where nothing else was drawn.
   SkyPushConstants sky{glm::vec4(scene.stars ? 1.0f : 0.0f, scene.camera.verticalFov / static_cast<float>(std::max(1u, size_.height)),

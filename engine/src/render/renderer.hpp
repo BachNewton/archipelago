@@ -82,23 +82,45 @@ class Renderer {
     GpuBuffer indices;
     std::uint32_t indexCount = 0;
   };
+  // A texture's copy on the GPU, with its smaller versions for distant surfaces.
+  struct GpuTexture {
+    std::weak_ptr<const Texture> texture;
+    GpuImage image;
+  };
+  // A material's pictures, as the shaders see them.
+  struct GpuMaterial {
+    std::weak_ptr<const Material> material;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+  };
+  // GPU resources no longer used, freed once no frame in flight can still be using them.
   struct Retired {
-    GpuMesh mesh;
-    std::uint64_t at;  // the recording it was retired at
+    std::uint64_t at;  // the recording they were retired at
+    std::vector<GpuBuffer> buffers;
+    GpuImage image;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
   };
 
   void createTargets();
   void destroyTargets();
   void createFrameData();
+  void createMaterials();
   void createShadowMap();
   void createRockNoise();
-  void createLitPipeline(std::span<const std::uint32_t> spirv);
+  void createLitPipelines(std::span<const std::uint32_t> spirv);
   void createSkyPipeline(std::span<const std::uint32_t> spirv);
-  enum class PipelineKind { Lit, Sky, Shadow };
+  void destroyLitPipelines();
+  enum class PipelineKind { Lit, LitCutout, Sky, Shadow, ShadowCutout };
   VkPipeline createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, PipelineKind kind);
   GpuMesh upload(const Mesh& mesh);
+  GpuImage upload(VkCommandBuffer commands, const Texture& texture);
   const GpuMesh& gpuMesh(const std::shared_ptr<const Mesh>& mesh);
-  void retireMeshes();
+  const GpuTexture& gpuTexture(VkCommandBuffer commands, const std::shared_ptr<const Texture>& texture);
+  const GpuMaterial& gpuMaterial(VkCommandBuffer commands, const std::shared_ptr<const Material>& material);
+  void retire(Retired resources);
+  void release(Retired& resources);
+  void retireUnused();
 
   void recordInterfaceOnly(VkCommandBuffer commands, const Scene& scene, const Overlay& overlay);
 
@@ -117,18 +139,26 @@ class Renderer {
   VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
   std::array<VkDescriptorSet, kFramesInFlight> frameSets_{};
   std::array<GpuBuffer, kFramesInFlight> frameData_;
+  VkDescriptorSetLayout materialLayout_ = VK_NULL_HANDLE;
+  std::vector<VkDescriptorPool> materialPools_;  // more are added as materials fill them
+  VkSampler materialSampler_ = VK_NULL_HANDLE;
   VkPipelineLayout litLayout_ = VK_NULL_HANDLE;
   VkPipeline litPipeline_ = VK_NULL_HANDLE;
+  VkPipeline litCutoutPipeline_ = VK_NULL_HANDLE;
   VkPipelineLayout skyLayout_ = VK_NULL_HANDLE;
   VkPipeline skyPipeline_ = VK_NULL_HANDLE;
-  VkPipeline shadowPipeline_ = VK_NULL_HANDLE;  // uses the lit layout
+  VkPipeline shadowPipeline_ = VK_NULL_HANDLE;  // these two use the lit layout
+  VkPipeline shadowCutoutPipeline_ = VK_NULL_HANDLE;
   GpuImage shadowMap_;
   VkSampler shadowSampler_ = VK_NULL_HANDLE;
   GpuImage rockNoise_;  // 3D, see rock_noise.hpp
   VkSampler rockSampler_ = VK_NULL_HANDLE;
 
   std::shared_ptr<const Mesh> cube_;
+  std::shared_ptr<const Material> plain_;  // for models without a material: white, smooth and without shine
   std::unordered_map<const Mesh*, GpuMesh> meshes_;
+  std::unordered_map<const Texture*, GpuTexture> textures_;
+  std::unordered_map<const Material*, GpuMaterial> materials_;
   std::vector<Retired> retired_;
   std::uint64_t recordings_ = 0;
   std::array<GpuBuffer, kFramesInFlight> instances_;

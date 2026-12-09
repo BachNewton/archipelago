@@ -1,6 +1,7 @@
 // Draws lit shapes: a sun, a sky-and-ground ambient light, point lights, a checker pattern on
 // checkered surfaces, bumps and mottling on rock, and distance haze that fades into the sky.
-// Glowing surfaces show their color unlit.
+// Glowing surfaces show their color unlit. A material's pictures color the surface, tilt it with a
+// normal map, set how brightly it reflects the sun, and cut parts of it away.
 
 // What every shader drawing the scene knows about the frame; the renderer's FrameData matches it.
 struct Light {
@@ -34,16 +35,33 @@ Sampler2DShadow shadowMap;
 [[vk::binding(2, 0)]]
 Sampler3D rockNoise;
 
+// The material's pictures. Those it leaves out are one texel: white, a flat normal and full shine.
+[[vk::binding(0, 1)]]
+Sampler2D colorPicture;
+[[vk::binding(1, 1)]]
+Sampler2D normalPicture;
+[[vk::binding(2, 1)]]
+Sampler2D shinePicture;
+
+// What the material says beyond its pictures; the renderer's MaterialConstants matches it.
+struct MaterialConstants {
+    float4 shine;     // rgb: the highlight's color, linear; w: how tight it is
+    float4 settings;  // x: 1 when cut out; y: 1 with a normal map
+};
+[[vk::push_constant]]
+ConstantBuffer<MaterialConstants> material;
+
 struct VertexInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
+    [[vk::location(2)]] float2 uv : TEXCOORD;
     // The shape's transform as four columns, and its color. Alpha says the surface: 0 checkered,
     // 1 plain, 2 glowing, 3 rock.
-    [[vk::location(2)]] float4 transform0 : TRANSFORM0;
-    [[vk::location(3)]] float4 transform1 : TRANSFORM1;
-    [[vk::location(4)]] float4 transform2 : TRANSFORM2;
-    [[vk::location(5)]] float4 transform3 : TRANSFORM3;
-    [[vk::location(6)]] float4 color : COLOR;
+    [[vk::location(3)]] float4 transform0 : TRANSFORM0;
+    [[vk::location(4)]] float4 transform1 : TRANSFORM1;
+    [[vk::location(5)]] float4 transform2 : TRANSFORM2;
+    [[vk::location(6)]] float4 transform3 : TRANSFORM3;
+    [[vk::location(7)]] float4 color : COLOR;
 };
 
 struct VertexOutput {
@@ -51,6 +69,7 @@ struct VertexOutput {
     float3 worldPosition : WORLD_POSITION;
     float3 normal : NORMAL;
     float4 color : COLOR;
+    float2 uv : TEXCOORD;
     // Where on the shape, in its own space, and the shape's turn: rock's texture is worked out there,
     // so it moves with the shape and carries on across a cut.
     float3 shapePosition : SHAPE_POSITION;
@@ -76,6 +95,7 @@ VertexOutput vertexMain(VertexInput input) {
     output.worldPosition = world.xyz;
     output.normal = normal;
     output.color = input.color;
+    output.uv = input.uv;
     output.shapePosition = input.position;
     output.turnX = normalize(a);
     output.turnY = normalize(b);
@@ -83,14 +103,48 @@ VertexOutput vertexMain(VertexInput input) {
     return output;
 }
 
-// The shadow pass: depth as the sun sees it. Glowing surfaces are dropped, so they cast no shadow.
+// The shadow pass: depth as the sun sees it. Glowing surfaces are dropped, so they cast no shadow,
+// and so are the parts of a cut-out surface its color picture leaves out.
+struct ShadowOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD;
+};
+
 [shader("vertex")]
-float4 shadowVertex(VertexInput input) : SV_Position {
-    if (input.color.a > 1.5 && input.color.a < 2.5) return float4(0.0, 0.0, -2.0, 1.0);
+ShadowOutput shadowVertex(VertexInput input) {
+    ShadowOutput output;
+    output.uv = input.uv;
+    if (input.color.a > 1.5 && input.color.a < 2.5) {
+        output.position = float4(0.0, 0.0, -2.0, 1.0);
+        return output;
+    }
     float4 world = input.transform0 * input.position.x + input.transform1 * input.position.y
                  + input.transform2 * input.position.z + input.transform3;
-    return frame.shadowMatrix[0] * world.x + frame.shadowMatrix[1] * world.y
-         + frame.shadowMatrix[2] * world.z + frame.shadowMatrix[3] * world.w;
+    output.position = frame.shadowMatrix[0] * world.x + frame.shadowMatrix[1] * world.y
+                    + frame.shadowMatrix[2] * world.z + frame.shadowMatrix[3] * world.w;
+    return output;
+}
+
+[shader("fragment")]
+void shadowFragment(ShadowOutput input) {
+    if (colorPicture.Sample(input.uv).a < 0.5) discard;
+}
+
+// The normal map's direction at a point, turned onto the surface. The surface's directions along
+// the picture come from how its position and uv change between neighboring pixels, so meshes need
+// no tangents of their own; the picture's green points toward its top, which is -v.
+float3 mapNormal(VertexOutput input, float3 normal) {
+    float3 across = ddx(input.worldPosition);
+    float3 down = ddy(input.worldPosition);
+    float2 uvAcross = ddx(input.uv);
+    float2 uvDown = ddy(input.uv);
+    float3 downPerp = cross(down, normal);
+    float3 acrossPerp = cross(normal, across);
+    float3 alongU = downPerp * uvAcross.x + acrossPerp * uvDown.x;
+    float3 alongV = downPerp * uvAcross.y + acrossPerp * uvDown.y;
+    float scale = rsqrt(max(max(dot(alongU, alongU), dot(alongV, alongV)), 1e-20));
+    float3 mapped = normalPicture.Sample(input.uv).xyz * 2.0 - 1.0;
+    return normalize(alongU * (mapped.x * scale) - alongV * (mapped.y * scale) + normal * mapped.z);
 }
 
 // How much of the sun reaches a point: 1 in full sun, 0 in shadow, softened over a few texels.
@@ -153,15 +207,22 @@ void rock(VertexOutput input, inout float3 normal, inout float3 base) {
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     float3 sky = frame.skyColor.rgb;
-    float distance = length(input.worldPosition - frame.cameraPosition.xyz);
+    float3 toCamera = frame.cameraPosition.xyz - input.worldPosition;
+    float distance = length(toCamera);
     float hazeRange = frame.skyColor.w;
     float haze = hazeRange > 0.0 ? saturate((distance - frame.cameraPosition.w) / hazeRange) : 0.0;
 
-    if (input.color.a > 1.5 && input.color.a < 2.5) return float4(lerp(input.color.rgb, sky, haze), 1.0);
-
+    float4 picture = colorPicture.Sample(input.uv);
+    float3 shineColor = material.shine.rgb * shinePicture.Sample(input.uv).rgb;
     float3 surface = normalize(input.normal);
-    float3 normal = surface;
-    float3 base = input.color.rgb;
+    float3 normal = material.settings.y > 0.5 ? mapNormal(input, surface) : surface;
+    // A cut-out surface covers the share of the pixel's samples its alpha says, sharpened to a
+    // clean edge about a pixel wide.
+    float coverage = material.settings.x > 0.5 ? (picture.a - 0.5) / max(fwidth(picture.a), 1e-4) + 0.5 : 1.0;
+
+    if (input.color.a > 1.5 && input.color.a < 2.5) return float4(lerp(input.color.rgb * picture.rgb, sky, haze), coverage);
+
+    float3 base = input.color.rgb * picture.rgb;
     if (input.color.a > 2.5) rock(input, normal, base);
     if (input.color.a < 0.5) {
         float2 cell = floor(input.worldPosition.xz);
@@ -173,7 +234,16 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     // A bump can't catch the sun on a face turned away from it.
     float3 toSun = normalize(frame.sunDirection.xyz);
     float facing = saturate(dot(normal, toSun)) * saturate(dot(surface, toSun) * 8.0);
-    if (facing > 0.0) light += frame.sunColor.rgb * facing * sunlight(input.worldPosition, surface);
+    float3 highlight = 0.0;
+    if (facing > 0.0) {
+        float3 sun = frame.sunColor.rgb * sunlight(input.worldPosition, surface);
+        light += sun * facing;
+        // The sun's highlight, where the surface turns it toward the camera: halfway between the
+        // two directions. The material's tightness is Phong's, which this tighter curve matches.
+        float3 halfway = normalize(toSun + toCamera / max(distance, 1e-4));
+        float shine = pow(saturate(dot(normal, halfway)), material.shine.w * 4.0);
+        highlight = sun * shineColor * (shine * saturate(dot(surface, toSun) * 8.0));
+    }
     uint lightCount = uint(frame.lightCount.x);
     for (uint i = 0; i < lightCount; ++i) {
         float3 toLight = frame.lights[i].positionRadius.xyz - input.worldPosition;
@@ -181,5 +251,5 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         float fade = saturate(1.0 - reach / frame.lights[i].positionRadius.w);
         light += frame.lights[i].color.rgb * fade * fade * saturate(dot(normal, toLight / max(reach, 1e-4)));
     }
-    return float4(lerp(base * light, sky, haze), 1.0);
+    return float4(lerp(base * light + highlight, sky, haze), coverage);
 }
