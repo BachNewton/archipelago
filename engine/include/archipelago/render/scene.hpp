@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <glm/gtc/type_precision.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -45,7 +46,14 @@ struct Mesh {
     glm::vec3 normal;
     glm::vec2 uv{0.0f};  // where on its material's pictures: (0, 0) at their top left, (1, 1) at the bottom right
   };
+  // For a mesh that bends with a skeleton: up to four bones per vertex and how much each moves it,
+  // the weights adding up to 255. Empty for a mesh that doesn't bend.
+  struct Influence {
+    glm::u16vec4 bones{0};
+    glm::u8vec4 weights{0};
+  };
   std::vector<Vertex> vertices;
+  std::vector<Influence> influences;   // one per vertex, or none
   std::vector<std::uint32_t> indices;  // three per triangle, counter-clockwise seen from outside
 };
 
@@ -77,6 +85,9 @@ struct Model {
   glm::vec3 color{0.8f};  // linear RGB; above 1 on a glowing surface for extra brightness
   Surface surface = Surface::Plain;
   std::shared_ptr<const Material> material;  // none for a plain surface
+  // For a mesh with influences: each bone's matrix from the mesh's own pose to the one it's in now,
+  // in the model's space, before the transform. Models posed alike can share one.
+  std::shared_ptr<const std::vector<glm::mat4>> pose;
 };
 
 // A unit cube, placed, rotated and sized by its transform.

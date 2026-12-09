@@ -3,6 +3,7 @@ find_program(ARCHIPELAGO_SLANGC slangc
   NO_DEFAULT_PATH REQUIRED)
 
 add_library(archipelago_engine STATIC
+  src/animation/animation.cpp
   src/assets/model_file.cpp
   src/core/dialog.cpp
   src/core/process.cpp

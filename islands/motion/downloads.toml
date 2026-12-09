@@ -5,3 +5,53 @@
 path = "Exo Gray.fbx"
 sha256 = "ab2a74ca4f0be8c7a0a57eb49b5f3e66160dca77292c291ce0a59eda11b259b1"
 size = 32207120
+
+[[file]]
+path = "animations/idle.fbx"
+sha256 = "285e178149c1fa056ca0bf1ecf92538ce0bb3eef5931dedf854d798e78bc2910"
+size = 832225
+
+[[file]]
+path = "animations/jump.fbx"
+sha256 = "a1436e748e0a9ae5047388614807bb20137486dd35778001352f67a519e632e1"
+size = 599217
+
+[[file]]
+path = "animations/left strafe walking.fbx"
+sha256 = "ed130ccdb9f1274cb18fc390272cae7048a63ae83b687cfb1e74399a58e93e89"
+size = 472097
+
+[[file]]
+path = "animations/left strafe.fbx"
+sha256 = "0e04829069af578d4e7a054f0983169299bf1429fbc5f884f04b70635dc049cd"
+size = 434369
+
+[[file]]
+path = "animations/left turn 90.fbx"
+sha256 = "fc48e8ab5769e957d2db467aa33f5f0ac9d4b858fee1bedcc05d89adf6aa58f8"
+size = 454929
+
+[[file]]
+path = "animations/right strafe walking.fbx"
+sha256 = "618df558b5d32baebc8374fd25778d6d1375cfaf2d20263988400c11dae31538"
+size = 472097
+
+[[file]]
+path = "animations/right strafe.fbx"
+sha256 = "68f724e3f8af4f5a1ffef4cc7668c9eb33ed429e1ceba43719074d58dcda8454"
+size = 434369
+
+[[file]]
+path = "animations/right turn 90.fbx"
+sha256 = "74947f8fe6272db9cf1d5e49e319dba6c1722a317573a1ebfd21127baa0bb094"
+size = 458593
+
+[[file]]
+path = "animations/standard run.fbx"
+sha256 = "e0c3d9a77a425557df9431354d650b909b16011d6b9b5195b2b65ca9bb632265"
+size = 440769
+
+[[file]]
+path = "animations/walking.fbx"
+sha256 = "4cb98c2dda44fc0843fb227624d8db2fca43525d9a73daf5398ba0c5f95aa447"
+size = 472097

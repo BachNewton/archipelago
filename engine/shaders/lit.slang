@@ -35,6 +35,10 @@ Sampler2DShadow shadowMap;
 [[vk::binding(2, 0)]]
 Sampler3D rockNoise;
 
+// Every posed model's bone matrices, as four columns each, from its instance's pose onward.
+[[vk::binding(3, 0)]]
+StructuredBuffer<float4> poses;
+
 // The material's pictures. Those it leaves out are one texel: white, a flat normal and full shine.
 [[vk::binding(0, 1)]]
 Sampler2D colorPicture;
@@ -62,7 +66,32 @@ struct VertexInput {
     [[vk::location(5)]] float4 transform2 : TRANSFORM2;
     [[vk::location(6)]] float4 transform3 : TRANSFORM3;
     [[vk::location(7)]] float4 color : COLOR;
+    // Up to four bones that move the vertex and how much each does, adding up to 1; and where the
+    // instance's bone matrices start in `poses`, or all ones when its mesh doesn't bend.
+    [[vk::location(8)]] uint4 bones : BONES;
+    [[vk::location(9)]] float4 weights : WEIGHTS;
+    [[vk::location(10)]] uint pose : POSE;
 };
+
+// The vertex in its shape's own space, bent by its bones when the shape is posed: each bone's
+// matrix weighted by how much that bone moves the vertex.
+void bend(VertexInput input, out float3 position, out float3 normal) {
+    position = input.position;
+    normal = input.normal;
+    if (input.pose == 0xFFFFFFFFu) return;
+    float4 c0 = 0.0, c1 = 0.0, c2 = 0.0, c3 = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float weight = input.weights[i];
+        if (weight <= 0.0) continue;
+        uint at = (input.pose + input.bones[i]) * 4;
+        c0 += poses[at] * weight;
+        c1 += poses[at + 1] * weight;
+        c2 += poses[at + 2] * weight;
+        c3 += poses[at + 3] * weight;
+    }
+    position = (c0 * position.x + c1 * position.y + c2 * position.z + c3).xyz;
+    normal = c0.xyz * normal.x + c1.xyz * normal.y + c2.xyz * normal.z;
+}
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -80,14 +109,16 @@ struct VertexOutput {
 
 [shader("vertex")]
 VertexOutput vertexMain(VertexInput input) {
-    float4 world = input.transform0 * input.position.x + input.transform1 * input.position.y
-                 + input.transform2 * input.position.z + input.transform3;
+    float3 position, bentNormal;
+    bend(input, position, bentNormal);
+    float4 world = input.transform0 * position.x + input.transform1 * position.y
+                 + input.transform2 * position.z + input.transform3;
     // Normals transform by the inverse transpose (here up to its length, which the fragment shader
     // normalizes away), which keeps them at right angles to surfaces under any scaling.
     float3 a = input.transform0.xyz;
     float3 b = input.transform1.xyz;
     float3 c = input.transform2.xyz;
-    float3 normal = cross(b, c) * input.normal.x + cross(c, a) * input.normal.y + cross(a, b) * input.normal.z;
+    float3 normal = cross(b, c) * bentNormal.x + cross(c, a) * bentNormal.y + cross(a, b) * bentNormal.z;
 
     VertexOutput output;
     output.position = frame.viewProjection[0] * world.x + frame.viewProjection[1] * world.y
@@ -96,7 +127,7 @@ VertexOutput vertexMain(VertexInput input) {
     output.normal = normal;
     output.color = input.color;
     output.uv = input.uv;
-    output.shapePosition = input.position;
+    output.shapePosition = position;
     output.turnX = normalize(a);
     output.turnY = normalize(b);
     output.turnZ = normalize(c);
@@ -118,8 +149,10 @@ ShadowOutput shadowVertex(VertexInput input) {
         output.position = float4(0.0, 0.0, -2.0, 1.0);
         return output;
     }
-    float4 world = input.transform0 * input.position.x + input.transform1 * input.position.y
-                 + input.transform2 * input.position.z + input.transform3;
+    float3 position, normal;
+    bend(input, position, normal);
+    float4 world = input.transform0 * position.x + input.transform1 * position.y
+                 + input.transform2 * position.z + input.transform3;
     output.position = frame.shadowMatrix[0] * world.x + frame.shadowMatrix[1] * world.y
                     + frame.shadowMatrix[2] * world.z + frame.shadowMatrix[3] * world.w;
     return output;

@@ -104,6 +104,7 @@ class Renderer {
   struct GpuMesh {
     std::weak_ptr<const Mesh> mesh;
     GpuBuffer vertices;
+    GpuBuffer influences;  // zeros for a mesh that doesn't bend
     GpuBuffer indices;
     std::uint32_t indexCount = 0;
   };
@@ -165,6 +166,7 @@ class Renderer {
   VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
   std::array<VkDescriptorSet, kFramesInFlight> frameSets_{};
   std::array<GpuBuffer, kFramesInFlight> frameData_;
+  std::array<GpuBuffer, kFramesInFlight> poses_;  // every posed model's bone matrices, grown as needed
   VkDescriptorSetLayout materialLayout_ = VK_NULL_HANDLE;
   std::vector<VkDescriptorPool> materialPools_;  // more are added as materials fill them
   VkSampler materialSampler_ = VK_NULL_HANDLE;

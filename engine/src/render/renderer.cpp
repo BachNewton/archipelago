@@ -17,11 +17,16 @@
 namespace archipelago::render {
 namespace {
 
+// An instance whose mesh doesn't bend.
+constexpr std::uint32_t kNoPose = 0xFFFFFFFFu;
+using Influence = Mesh::Influence;
+
 using Vertex = Mesh::Vertex;
 
 struct Instance {
   glm::vec4 transform[4];  // columns
   glm::vec4 color;         // alpha: 0 checkered, 1 plain, 2 glowing
+  glm::uvec4 pose{kNoPose, 0, 0, 0};  // x: where its bone matrices start in the frame's poses
 };
 
 // Matches Frame in the shaders.
@@ -123,8 +128,9 @@ float surfaceCode(Surface surface) {
   }
 }
 
-Instance instanceOf(const glm::mat4& transform, glm::vec3 color, Surface surface) {
+Instance instanceOf(const glm::mat4& transform, glm::vec3 color, Surface surface, std::uint32_t pose = kNoPose) {
   Instance instance;
+  instance.pose.x = pose;
   for (int c = 0; c < 4; ++c) instance.transform[c] = transform[c];
   instance.color = glm::vec4(color, surfaceCode(surface));
   return instance;
@@ -219,8 +225,10 @@ Renderer::~Renderer() {
   for (GpuBuffer& buffer : frameData_) destroyBuffer(gpu_, buffer);
   for (auto& [key, mesh] : meshes_) {
     destroyBuffer(gpu_, mesh.vertices);
+    destroyBuffer(gpu_, mesh.influences);
     destroyBuffer(gpu_, mesh.indices);
   }
+  for (GpuBuffer& buffer : poses_) destroyBuffer(gpu_, buffer);
   for (auto& [key, texture] : textures_) destroyImage(gpu_, texture.image);
   for (Retired& old : retired_) {
     old.set = VK_NULL_HANDLE;  // freed with its pool, below
@@ -296,19 +304,21 @@ void Renderer::createFrameData() {
       {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
   };
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 3;
+  layoutInfo.bindingCount = 4;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &frameLayout_), "Creating the frame data layout");
 
   VkDescriptorPoolSize poolSizes[] = {
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight},
       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2},
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight},
   };
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   poolInfo.maxSets = kFramesInFlight;
-  poolInfo.poolSizeCount = 2;
+  poolInfo.poolSizeCount = 3;
   poolInfo.pPoolSizes = poolSizes;
   check(vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool_), "Creating the frame data pool");
 
@@ -325,8 +335,10 @@ void Renderer::createFrameData() {
     VkDescriptorBufferInfo bufferInfo{frameData_[i].buffer, 0, sizeof(FrameData)};
     VkDescriptorImageInfo imageInfo{shadowSampler_, shadowMap_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo rockInfo{rockSampler_, rockNoise_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet writes[3]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
-                                   {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+    poses_[i] = createBuffer(gpu_, 64 * sizeof(glm::mat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+    VkDescriptorBufferInfo posesInfo{poses_[i].buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet writes[4]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
+                                   {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
     writes[0].dstSet = frameSets_[i];
     writes[0].dstBinding = 0;
     writes[0].descriptorCount = 1;
@@ -342,7 +354,12 @@ void Renderer::createFrameData() {
     writes[2].descriptorCount = 1;
     writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     writes[2].pImageInfo = &rockInfo;
-    vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
+    writes[3].dstSet = frameSets_[i];
+    writes[3].dstBinding = 3;
+    writes[3].descriptorCount = 1;
+    writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[3].pBufferInfo = &posesInfo;
+    vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
   }
 }
 
@@ -507,6 +524,7 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   VkVertexInputBindingDescription bindings[] = {
       {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
       {1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE},
+      {2, sizeof(Influence), VK_VERTEX_INPUT_RATE_VERTEX},
   };
   VkVertexInputAttributeDescription attributes[] = {
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
@@ -517,12 +535,15 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
       {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
       {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
       {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Instance, color)},
+      {8, 2, VK_FORMAT_R16G16B16A16_UINT, offsetof(Influence, bones)},
+      {9, 2, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Influence, weights)},
+      {10, 1, VK_FORMAT_R32_UINT, offsetof(Instance, pose)},
   };
   VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
   if (scene) {
-    vertexInput.vertexBindingDescriptionCount = 2;
+    vertexInput.vertexBindingDescriptionCount = 3;
     vertexInput.pVertexBindingDescriptions = bindings;
-    vertexInput.vertexAttributeDescriptionCount = 8;
+    vertexInput.vertexAttributeDescriptionCount = 11;
     vertexInput.pVertexAttributeDescriptions = attributes;
   }
 
@@ -597,6 +618,14 @@ Renderer::GpuMesh Renderer::upload(const Mesh& mesh) {
   VkDeviceSize vertexBytes = std::max<std::size_t>(mesh.vertices.size(), 1) * sizeof(Vertex);
   VkDeviceSize indexBytes = std::max<std::size_t>(mesh.indices.size(), 1) * sizeof(std::uint32_t);
   copy.vertices = createBuffer(gpu_, vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  VkDeviceSize influenceBytes = std::max<std::size_t>(mesh.vertices.size(), 1) * sizeof(Influence);
+  copy.influences = createBuffer(gpu_, influenceBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  if (mesh.influences.size() == mesh.vertices.size() && !mesh.influences.empty()) {
+    std::memcpy(copy.influences.mapped, mesh.influences.data(), mesh.influences.size() * sizeof(Influence));
+  } else {
+    std::memset(copy.influences.mapped, 0, influenceBytes);
+  }
+  flush(gpu_, copy.influences);
   copy.indices = createBuffer(gpu_, indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
   if (!mesh.vertices.empty()) std::memcpy(copy.vertices.mapped, mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex));
   if (!mesh.indices.empty()) std::memcpy(copy.indices.mapped, mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t));
@@ -675,7 +704,7 @@ const Renderer::GpuMesh& Renderer::gpuMesh(const std::shared_ptr<const Mesh>& me
   auto found = meshes_.find(mesh.get());
   // A mesh at the same address as one that's gone is a different mesh.
   if (found != meshes_.end() && found->second.mesh.lock() != mesh) {
-    retire({recordings_, {found->second.vertices, found->second.indices}});
+    retire({recordings_, {found->second.vertices, found->second.influences, found->second.indices}});
     meshes_.erase(found);
     found = meshes_.end();
   }
@@ -778,7 +807,7 @@ void Renderer::retireUnused() {
   });
   std::erase_if(meshes_, [&](auto& entry) {
     if (!entry.second.mesh.expired()) return false;
-    retire({recordings_, {entry.second.vertices, entry.second.indices}});
+    retire({recordings_, {entry.second.vertices, entry.second.influences, entry.second.indices}});
     return true;
   });
   std::erase_if(textures_, [&](auto& entry) {
@@ -858,6 +887,15 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     batches.push_back({&gpuMesh(cube_), plainSet, constantsOf(*plain_), 0, static_cast<std::uint32_t>(scene.boxes.size())});
     for (const Box& box : scene.boxes) instanceList.push_back(instanceOf(box.transform, box.color, box.surface));
   }
+  // This frame's poses, each written once however many models share it.
+  std::vector<glm::mat4> poseList;
+  std::unordered_map<const std::vector<glm::mat4>*, std::uint32_t> poseOffsets;
+  auto poseOffset = [&](const std::shared_ptr<const std::vector<glm::mat4>>& pose) {
+    if (!pose || pose->empty()) return kNoPose;
+    auto [found, added] = poseOffsets.try_emplace(pose.get(), static_cast<std::uint32_t>(poseList.size()));
+    if (added) poseList.insert(poseList.end(), pose->begin(), pose->end());
+    return found->second;
+  };
   std::vector<const Model*> models;
   models.reserve(scene.models.size());
   for (const Model& model : scene.models) {
@@ -876,7 +914,9 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     const std::shared_ptr<const Material>& material = models[i]->material ? models[i]->material : plain_;
     batches.push_back({&gpuMesh(models[i]->mesh), gpuMaterial(commands, material).set, constantsOf(*material),
                        static_cast<std::uint32_t>(instanceList.size()), static_cast<std::uint32_t>(end - i)});
-    for (; i < end; ++i) instanceList.push_back(instanceOf(models[i]->transform, models[i]->color, models[i]->surface));
+    for (; i < end; ++i) {
+      instanceList.push_back(instanceOf(models[i]->transform, models[i]->color, models[i]->surface, poseOffset(models[i]->pose)));
+    }
   }
 
   // Draws every batch with `pipeline`, or `cutoutPipeline` for those whose material is cut out.
@@ -902,9 +942,9 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
       vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &batch.material, 0, nullptr);
       vkCmdPushConstants(commands, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(MaterialConstants),
                          &batch.constants);
-      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer};
-      VkDeviceSize offsets[] = {0, 0};
-      vkCmdBindVertexBuffers(commands, 0, 2, vertexBuffers, offsets);
+      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer, batch.mesh->influences.buffer};
+      VkDeviceSize offsets[] = {0, 0, 0};
+      vkCmdBindVertexBuffers(commands, 0, 3, vertexBuffers, offsets);
       vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
       vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
     }
@@ -921,6 +961,27 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
   if (!instanceList.empty()) std::memcpy(instances.mapped, instanceList.data(), instanceList.size() * sizeof(Instance));
   flush(gpu_, instances);
+
+  // The poses, in a buffer of this frame's own, grown when they outgrow it. Nothing in flight
+  // uses this frame's descriptor set any more, so it can point at a new buffer.
+  GpuBuffer& poses = poses_[frame % kFramesInFlight];
+  VkDeviceSize posesNeeded = poseList.size() * sizeof(glm::mat4);
+  if (poses.size < posesNeeded) {
+    destroyBuffer(gpu_, poses);
+    poses = createBuffer(gpu_, posesNeeded * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+    VkDescriptorBufferInfo posesInfo{poses.buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = frameSets_[frame % kFramesInFlight];
+    write.dstBinding = 3;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &posesInfo;
+    vkUpdateDescriptorSets(gpu_.device(), 1, &write, 0, nullptr);
+  }
+  if (!poseList.empty()) {
+    std::memcpy(poses.mapped, poseList.data(), posesNeeded);
+    flush(gpu_, poses);
+  }
 
   // This frame's camera and lights.
   float aspect = static_cast<float>(size_.width) / static_cast<float>(std::max(1u, size_.height));

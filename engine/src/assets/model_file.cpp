@@ -42,6 +42,87 @@ std::vector<char> readFile(const fs::path& path) {
 
 glm::vec3 vec3(ufbx_vec3 v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
 
+glm::quat quat(ufbx_quat q) {
+  return glm::quat(static_cast<float>(q.w), static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
+}
+
+glm::mat4 mat4(const ufbx_matrix& m) {
+  glm::mat4 out(1.0f);
+  for (int c = 0; c < 4; ++c) out[c] = glm::vec4(vec3(m.cols[c]), c == 3 ? 1.0f : 0.0f);
+  return out;
+}
+
+animation::Transform transformOf(const ufbx_transform& t) { return {vec3(t.translation), quat(t.rotation), vec3(t.scale)}; }
+
+struct SceneDeleter {
+  void operator()(ufbx_scene* scene) const { ufbx_free_scene(scene); }
+};
+using Scene = std::unique_ptr<ufbx_scene, SceneDeleter>;
+
+// Reads an FBX file in meters with y up, its nodes and animations converted to match.
+Scene loadScene(const fs::path& path) {
+  std::vector<char> bytes = readFile(path);
+  if (bytes.empty()) throw std::runtime_error("Couldn't read " + path.string());
+  ufbx_load_opts options{};
+  options.target_axes = ufbx_axes_right_handed_y_up;
+  options.target_unit_meters = 1.0f;
+  options.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+  options.generate_missing_normals = true;
+  ufbx_error error;
+  Scene scene(ufbx_load_memory(bytes.data(), bytes.size(), &options, &error));
+  if (!scene) {
+    char description[512];
+    ufbx_format_error(description, sizeof(description), &error);
+    throw std::runtime_error("Couldn't read " + path.string() + ": " + description);
+  }
+  return scene;
+}
+
+// The model's bones: every node that's a bone or that a skin bends by, parents before children.
+// A bone's inverse bind comes from a skin that uses it, else from where it stands at rest.
+struct SkeletonBuild {
+  animation::Skeleton skeleton;
+  std::map<const ufbx_node*, std::uint16_t> index;
+};
+
+SkeletonBuild buildSkeleton(const ufbx_scene& scene) {
+  std::vector<const ufbx_node*> nodes;
+  std::map<const ufbx_node*, bool> wanted;
+  for (const ufbx_node* node : scene.nodes) {
+    if (node->bone) wanted[node] = true;
+  }
+  for (const ufbx_skin_deformer* skin : scene.skin_deformers) {
+    for (const ufbx_skin_cluster* cluster : skin->clusters) {
+      if (cluster->bone_node) wanted[cluster->bone_node] = true;
+    }
+  }
+  for (const ufbx_node* node : scene.nodes) {
+    if (wanted.contains(node)) nodes.push_back(node);
+  }
+  std::ranges::stable_sort(nodes, {}, [](const ufbx_node* node) { return node->node_depth; });
+  if (nodes.size() > 0xFFFF) throw std::runtime_error("Its skeleton has more bones than a mesh can name");
+
+  SkeletonBuild build;
+  for (const ufbx_node* node : nodes) {
+    animation::Skeleton::Bone bone;
+    bone.name = text(node->name);
+    auto parent = node->parent ? build.index.find(node->parent) : build.index.end();
+    if (parent != build.index.end()) {
+      bone.parent = parent->second;
+    } else if (node->parent) {
+      bone.above = mat4(node->parent->node_to_world);
+    }
+    bone.rest = transformOf(node->local_transform);
+    bone.inverseBind = glm::inverse(mat4(node->node_to_world));
+    build.index.emplace(node, static_cast<std::uint16_t>(build.skeleton.bones.size()));
+    build.skeleton.bones.push_back(std::move(bone));
+  }
+  for (std::size_t i = 0; i < build.skeleton.bones.size() && build.skeleton.root < 0; ++i) {
+    if (build.skeleton.bones[i].parent < 0) build.skeleton.root = static_cast<int>(i);
+  }
+  return build;
+}
+
 // A picture a material uses, as the file stores it: inside the file, or failing that in a file
 // beside it, by the name the model gives it. Decoded later, all at once.
 struct PictureSource {
@@ -155,10 +236,39 @@ MaterialDraft draftOf(const ufbx_material* material, Pictures& pictures) {
 
 // One part's triangles: those of `mesh`'s faces in `part`, placed by `toModel`, with vertices
 // shared between corners that are the same in every way.
-std::shared_ptr<Mesh> buildMesh(const ufbx_mesh& mesh, const ufbx_mesh_part& part, const ufbx_matrix& toModel) {
+// The bones that move a vertex of `skin`: its four strongest, as skeleton bones, with weights
+// scaled to add up to 255.
+Mesh::Influence influenceOf(const ufbx_skin_deformer& skin, std::uint32_t vertex, const SkeletonBuild& skeleton) {
+  Mesh::Influence influence;
+  if (vertex >= skin.vertices.count) return influence;
+  const ufbx_skin_vertex& weights = skin.vertices.data[vertex];
+  std::uint32_t count = std::min<std::uint32_t>(weights.num_weights, 4);
+  double total = 0.0;
+  for (std::uint32_t i = 0; i < count; ++i) total += skin.weights.data[weights.weight_begin + i].weight;
+  if (total <= 0.0) return influence;
+  int given = 0;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const ufbx_skin_weight& weight = skin.weights.data[weights.weight_begin + i];
+    const ufbx_node* bone = skin.clusters.data[weight.cluster_index]->bone_node;
+    auto found = bone ? skeleton.index.find(bone) : skeleton.index.end();
+    if (found == skeleton.index.end()) continue;
+    influence.bones[static_cast<int>(i)] = found->second;
+    auto share = static_cast<int>(std::lround(weight.weight / total * 255.0));
+    influence.weights[static_cast<int>(i)] = static_cast<std::uint8_t>(std::clamp(share, 0, 255));
+    given += influence.weights[static_cast<int>(i)];
+  }
+  // Rounding can leave the total a little off 255: the strongest bone makes up the difference.
+  influence.weights[0] = static_cast<std::uint8_t>(std::clamp(influence.weights[0] + 255 - given, 0, 255));
+  return influence;
+}
+
+std::shared_ptr<Mesh> buildMesh(const ufbx_mesh& mesh, const ufbx_mesh_part& part, const ufbx_matrix& toModel,
+                                const SkeletonBuild& skeleton) {
   ufbx_matrix toNormals = ufbx_matrix_for_normals(&toModel);
   bool mirrored = ufbx_matrix_determinant(&toModel) < 0.0;
+  const ufbx_skin_deformer* skin = mesh.skin_deformers.count > 0 ? mesh.skin_deformers.data[0] : nullptr;
   std::vector<Vertex> corners;
+  std::vector<Mesh::Influence> influences;
   corners.reserve(part.num_triangles * 3);
   std::vector<std::uint32_t> triangle(mesh.max_face_triangles * 3);
   for (std::uint32_t faceIndex : part.face_indices) {
@@ -176,48 +286,34 @@ std::shared_ptr<Mesh> buildMesh(const ufbx_mesh& mesh, const ufbx_mesh_part& par
         ufbx_vec2 uv = mesh.vertex_uv.exists ? ufbx_get_vertex_vec2(&mesh.vertex_uv, index) : ufbx_vec2{0.0, 0.0};
         vertex.uv = {static_cast<float>(uv.x), 1.0f - static_cast<float>(uv.y)};
         corners.push_back(vertex);
+        if (skin) influences.push_back(influenceOf(*skin, mesh.vertex_indices.data[index], skeleton));
       }
     }
   }
   auto built = std::make_shared<Mesh>();
   built->indices.resize(corners.size());
   if (!corners.empty()) {
-    ufbx_vertex_stream stream{corners.data(), corners.size(), sizeof(Vertex)};
+    ufbx_vertex_stream streams[2] = {{corners.data(), corners.size(), sizeof(Vertex)},
+                                     {influences.data(), influences.size(), sizeof(Mesh::Influence)}};
     ufbx_error error;
-    std::size_t unique = ufbx_generate_indices(&stream, 1, built->indices.data(), built->indices.size(), nullptr, &error);
+    std::size_t unique =
+        ufbx_generate_indices(streams, skin ? 2 : 1, built->indices.data(), built->indices.size(), nullptr, &error);
     if (error.type != UFBX_ERROR_NONE) throw std::runtime_error("Couldn't share its vertices");
     corners.resize(unique);
+    if (skin) influences.resize(unique);
   }
   built->vertices = std::move(corners);
+  built->influences = std::move(influences);
   return built;
 }
-
-struct SceneDeleter {
-  void operator()(ufbx_scene* scene) const { ufbx_free_scene(scene); }
-};
 
 }  // namespace
 
 ModelFile loadModel(const fs::path& path) {
-  std::vector<char> bytes = readFile(path);
-  if (bytes.empty()) throw std::runtime_error("Couldn't read " + path.string());
-
-  ufbx_load_opts options{};
-  options.target_axes = ufbx_axes_right_handed_y_up;
-  options.target_unit_meters = 1.0f;
-  options.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
-  options.generate_missing_normals = true;
-  ufbx_error error;
-  std::unique_ptr<ufbx_scene, SceneDeleter> scene(ufbx_load_memory(bytes.data(), bytes.size(), &options, &error));
-  if (!scene) {
-    char description[512];
-    ufbx_format_error(description, sizeof(description), &error);
-    throw std::runtime_error("Couldn't read " + path.string() + ": " + description);
-  }
-  bytes = {};
-
+  Scene scene = loadScene(path);
   ModelFile model;
   model.bones = scene->bones.count;
+  SkeletonBuild skeleton = buildSkeleton(*scene);
   Pictures pictures(path.parent_path());
   std::map<const ufbx_material*, MaterialDraft> drafts;
   struct Part {
@@ -225,6 +321,17 @@ ModelFile loadModel(const fs::path& path) {
     const ufbx_material* material;
   };
   std::vector<Part> parts;
+  // A skinned mesh's vertices are baked into the model's space, so each bone's inverse bind is
+  // taken to the model's space too: from the mesh's space to the bone's, after the baking undone.
+  for (const ufbx_mesh* mesh : scene->meshes) {
+    if (mesh->skin_deformers.count == 0 || mesh->instances.count == 0) continue;
+    ufbx_matrix fromModel = ufbx_matrix_invert(&mesh->instances.data[0]->geometry_to_world);
+    for (const ufbx_skin_cluster* cluster : mesh->skin_deformers.data[0]->clusters) {
+      auto found = cluster->bone_node ? skeleton.index.find(cluster->bone_node) : skeleton.index.end();
+      if (found == skeleton.index.end()) continue;
+      skeleton.skeleton.bones[found->second].inverseBind = mat4(ufbx_matrix_mul(&cluster->geometry_to_bone, &fromModel));
+    }
+  }
   for (const ufbx_mesh* mesh : scene->meshes) {
     for (const ufbx_node* node : mesh->instances) {
       for (const ufbx_mesh_part& part : mesh->material_parts) {
@@ -233,7 +340,7 @@ ModelFile loadModel(const fs::path& path) {
                                         : part.index < mesh->materials.count ? mesh->materials.data[part.index]
                                                                               : nullptr;
         if (!drafts.contains(material)) drafts.emplace(material, draftOf(material, pictures));
-        parts.push_back({buildMesh(*mesh, part, node->geometry_to_world), material});
+        parts.push_back({buildMesh(*mesh, part, node->geometry_to_world, skeleton), material});
         model.triangles += part.num_triangles;
       }
     }
@@ -259,7 +366,56 @@ ModelFile loadModel(const fs::path& path) {
     drawn.color = drafts.at(part.material).tint;
     model.parts.push_back(std::move(drawn));
   }
+  model.skeleton = std::move(skeleton.skeleton);
   return model;
+}
+
+animation::Clip loadClip(const fs::path& path, const animation::Skeleton& skeleton) {
+  Scene scene = loadScene(path);
+  const ufbx_anim_stack* stack = nullptr;
+  for (const ufbx_anim_stack* candidate : scene->anim_stacks) {
+    if (!stack || candidate->time_end - candidate->time_begin > stack->time_end - stack->time_begin) stack = candidate;
+  }
+  if (!stack || stack->time_end <= stack->time_begin) throw std::runtime_error(path.string() + " holds no animation");
+
+  animation::Clip clip;
+  clip.name = path.stem().string();
+  clip.framesPerSecond = scene->settings.frames_per_second > 0.0 ? static_cast<float>(scene->settings.frames_per_second) : 30.0f;
+  clip.duration = static_cast<float>(stack->time_end - stack->time_begin);
+  auto frameCount = static_cast<std::size_t>(std::lround(clip.duration * clip.framesPerSecond)) + 1;
+  clip.duration = static_cast<float>(frameCount - 1) / clip.framesPerSecond;
+
+  std::vector<const ufbx_node*> nodes;
+  for (const animation::Skeleton::Bone& bone : skeleton.bones) nodes.push_back(ufbx_find_node(scene.get(), bone.name.c_str()));
+  clip.frames.resize(frameCount);
+  for (std::size_t f = 0; f < frameCount; ++f) {
+    double time = stack->time_begin + static_cast<double>(f) / clip.framesPerSecond;
+    animation::Pose& pose = clip.frames[f];
+    pose.resize(skeleton.bones.size());
+    for (std::size_t b = 0; b < skeleton.bones.size(); ++b) {
+      pose[b] = skeleton.bones[b].rest;
+      if (!nodes[b]) continue;
+      animation::Transform moved = transformOf(ufbx_evaluate_transform(stack->anim, nodes[b], time));
+      pose[b].rotation = moved.rotation;
+      if (static_cast<int>(b) == skeleton.root) pose[b].translation = moved.translation;
+    }
+  }
+
+  // The ground the root covers, along the floor and in the model's space, comes out of it evenly
+  // over the clip: what's left is its sway about its own path, and the clip loops in place.
+  if (skeleton.root >= 0 && clip.duration > 0.0f) {
+    auto root = static_cast<std::size_t>(skeleton.root);
+    glm::mat3 above(skeleton.bones[root].above);
+    glm::vec3 start = above * clip.frames.front()[root].translation;
+    glm::vec3 end = above * clip.frames.back()[root].translation;
+    clip.travel = glm::vec3(end.x - start.x, 0.0f, end.z - start.z) / clip.duration;
+    glm::mat3 toParent = glm::inverse(above);
+    for (std::size_t f = 0; f < frameCount; ++f) {
+      float time = static_cast<float>(f) / clip.framesPerSecond;
+      clip.frames[f][root].translation -= toParent * (clip.travel * time);
+    }
+  }
+  return clip;
 }
 
 }  // namespace archipelago::assets
