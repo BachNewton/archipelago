@@ -25,7 +25,9 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $work = Join-Path $root "build\release\$Build"
 $stage = Join-Path $work 'stage'
 $packages = Join-Path $work 'packages'
-Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+# Packages start empty each run: the previous release comes down from GitHub below, and anything
+# left from an earlier run, such as a pack that wasn't published, would stop this version packing.
+Remove-Item -Recurse -Force $stage, $packages -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage, $packages | Out-Null
 Copy-Item (Join-Path $root "build\windows-release\bin\$Build.exe") $stage
 
