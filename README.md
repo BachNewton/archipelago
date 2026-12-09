@@ -8,7 +8,7 @@ On Windows, either paste this into PowerShell, which installs it for you and add
 Start menu:
 
 ```powershell
-irm https://raw.githubusercontent.com/BachNewton/archipelago/main/tools/install.ps1 | iex
+irm https://raw.githubusercontent.com/BachNewton/archipelago/main/scripts/install.ps1 | iex
 ```
 
 or download `archipelago-win-Setup.exe` (an installer) or `archipelago-win-Portable.zip` (a
@@ -21,13 +21,13 @@ the first time: choose More info, then Run anyway. Either way, the app keeps its
 On Windows, with Visual Studio 2022 (or its Build Tools) and its C++ workload:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Config release -Run
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Config release -Run
 ```
 
 On Linux:
 
 ```sh
-tools/build.sh release --run
+scripts/build.sh release --run
 ```
 
 The first build takes a while, because it also builds the libraries the app uses.
@@ -36,7 +36,7 @@ To work on them, start the development build, which keeps the launcher open and 
 each one before starting it:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\dev.ps1
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 ```
 
 ## Where things are

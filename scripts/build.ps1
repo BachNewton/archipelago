@@ -1,9 +1,9 @@
 # Builds The Archipelago on Windows.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\build.ps1 [-Config debug|release|dev] [-Run] [-- app arguments]
+#   powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-Config debug|release|dev] [-Run] [-- app arguments]
 #
 # dev is the build to work in: its launcher rebuilds the app before starting an island. Start it
-# with tools\dev.ps1 (this script, -Config dev -Run), so the launcher has the compiler's setup.
+# with scripts\dev.ps1 (this script, -Config dev -Run), so the launcher has the compiler's setup.
 #
 # Needs Visual Studio 2022 (or its Build Tools) with the C++ workload, and git. vcpkg is
 # cloned into ~\vcpkg on first use unless VCPKG_ROOT points at one already.

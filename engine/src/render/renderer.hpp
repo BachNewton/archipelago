@@ -78,26 +78,41 @@ class Renderer {
   // recompiled one. Waits for the GPU to be idle.
   void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
 
+  // The stages of a frame, in the order the GPU does them: working out the sky's pictures and
+  // light, the sun's shadows, the scene's shapes, the sky behind them, the water over them,
+  // measuring the exposure, finishing the picture, and the interface over it.
+  static constexpr std::array<const char*, 8> kStages{"sky tables", "shadows", "shapes", "sky", "water", "exposure", "finish", "interface"};
+
   // The work one frame asks of the GPU, counted rather than timed: the same frame counts exactly
   // the same every run on the same GPU and driver, however busy the machine is, so two versions of
-  // a scene can be compared without timing either.
+  // a scene can be compared without timing either. What each shader run costs is counted by
+  // scripts/shader_cost.py.
   struct Work {
     struct Pass {
       const char* name;
       std::uint32_t draws = 0;      // draw calls
       std::uint32_t shapes = 0;     // shapes drawn, of every draw
       std::uint64_t triangles = 0;  // triangles sent to the GPU
-      // How often its shaders ran: once per corner of a triangle, and once per pixel a triangle
-      // covered (after anything nearer was drawn, early depth testing may skip some). Zero where the
-      // GPU can't count them, or for a pass that didn't happen.
+      // How often its shaders ran: once per corner of a triangle, once per pixel a triangle
+      // covered (after anything nearer was drawn, early depth testing may skip some), and once
+      // per thread of a compute shader. Zero where the GPU can't count them, or for a pass that
+      // didn't happen.
       std::uint64_t vertexRuns = 0;
       std::uint64_t pixelRuns = 0;
+      std::uint64_t computeRuns = 0;
       bool happened = false;
     };
-    // The sun's shadows, the scene's shapes, the sky behind them, the water over them, finishing
-    // the picture, and the interface over it.
-    std::array<Pass, 6> passes{Pass{"shadows"}, Pass{"shapes"}, Pass{"sky"}, Pass{"water"}, Pass{"finish"}, Pass{"interface"}};
+    std::array<Pass, kStages.size()> passes = [] {
+      std::array<Pass, kStages.size()> named{};
+      for (std::size_t i = 0; i < kStages.size(); ++i) named[i].name = kStages[i];
+      return named;
+    }();
     bool shaderRunsCounted = false;
+    // The pictures the scene is drawn into, every one of their bytes cleared and drawn over each
+    // frame, at this many samples a pixel; and the picture they're resolved into, one a pixel.
+    std::uint32_t samples = 1;
+    std::uint64_t drawnBytes = 0;
+    std::uint64_t resolvedBytes = 0;
     std::uint64_t textureBytes = 0;  // the textures' GPU copies, with their smaller versions
     std::uint64_t meshBytes = 0;     // the meshes' GPU copies
     std::uint64_t gpuBytes = 0;      // all the GPU memory the app has in use
@@ -105,9 +120,16 @@ class Renderer {
 
   // Draws `scene` and reads the picture back.
   Pixels capture(const Scene& scene, const Overlay& overlay = {});
+  // How long each stage of a frame (kStages) took on the GPU, in milliseconds. Each waits for the
+  // one before it to finish, so their times add up to a little more than the frame's.
+  struct StageTimes {
+    std::array<double, kStages.size()> milliseconds{};
+    bool measured = false;  // false where the GPU has no timer
+  };
+
   // Draws `scene` and waits for the GPU to finish, without reading the picture back; with `work`,
-  // also counts the frame's work into it.
-  void drawAndWait(const Scene& scene, const Overlay& overlay = {}, Work* work = nullptr);
+  // also counts the frame's work into it, and with `times`, times its stages.
+  void drawAndWait(const Scene& scene, const Overlay& overlay = {}, Work* work = nullptr, StageTimes* times = nullptr);
 
  private:
   // A mesh's copy on the GPU, kept while the mesh exists.
@@ -216,6 +238,11 @@ class Renderer {
   // query for each of its passes.
   Work* counting_ = nullptr;
   VkQueryPool workQueries_ = VK_NULL_HANDLE;
+  // Timing a frame's stages: the frame record() times, and a timestamp between each two stages.
+  StageTimes* timing_ = nullptr;
+  VkQueryPool stageQueries_ = VK_NULL_HANDLE;
+  double nanosecondsPerTick_ = 0.0;
+  std::uint64_t timestampMask_ = 0;
 };
 
 }  // namespace archipelago::render

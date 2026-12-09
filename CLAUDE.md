@@ -35,8 +35,9 @@ makes is in a form Claude can write and the owner can judge by seeing it.
 ## Terms
 
 - **Island**: one game, demo or tool in the app, in `islands/<slug>/`. The three kinds
-  work the same; the kind only says the owner's intent, and an island can change kind.
-  "Project" is avoided: it would also mean this whole repo.
+  work the same; the kind only says the owner's intent, and an island can change kind. A tool
+  tries out code rather than looks, such as input, controllers or sound, usually as an interface
+  alone, with no 3D world. "Project" is avoided: it would also mean this whole repo.
 - **Kit**: a ready-made building block some islands want, in `kits/<name>/`, such as a camera
   that circles a point. A kit is one good way of doing something that an island could equally do
   its own way; what any island needs to run, or what can't be done outside it, is the engine.
@@ -64,16 +65,22 @@ nice to have; mobile isn't a target.
 - 100 FPS is the ideal; 60 the minimum for islands that need quick reactions; 30 the
   floor, only for islands that don't and whose fidelity is worth it. A rate counts only
   if the slowest frames meet it, never on average, and motion must look even.
-- The machine is shared: other work can take CPU and GPU at any moment. To compare
-  versions while doing performance work, count the work instead of timing it: `--work`
-  reports a frame's draws, triangles, shader runs, GPU memory and physics bodies, exactly the
-  same every run whatever the machine is doing. Time frames only to learn what an amount of
-  work costs on the floor, or to judge an island done: then measure the app's own work and
-  repeat measurements. Before timing, check the GPU, not just the CPU: nothing else may be
-  drawing, the owner's own running copy of the app included. `Get-Counter '\GPU
-  Engine(*engtype_3D)\Utilization Percentage'` shows each process's share of the GPU, and
-  `Get-Process archipelago` any copy that's open. If anything else is drawing, count the work
-  instead, or ask the owner to close it.
+- The machine is shared, and a GPU's speed drifts with heat and power: timings are noisy, and
+  comparing two versions by timing needs a quiet, dedicated machine, which this isn't. So
+  performance work compares versions by counting, never by timing, every time, however small the
+  change. A frame's cost is how often each shader runs times what each run costs: `--work` counts
+  the first, exactly the same every run (draws, triangles, shader runs per pass including compute,
+  the bytes of the pictures drawn into, GPU memory, physics bodies), and
+  `python scripts/shader_cost.py` the second, compiling each shader for the floor's GPU through AMD's Radeon
+  GPU Analyzer (installed in `~/tools/rga`) to count its instructions, memory reads, slow
+  arithmetic and registers, with each loop's body to multiply by its passes. What neither counts
+  (a branch that skips work only where it isn't needed) is reported as uncounted, not timed.
+- Timing (`--time`) is only for learning what an amount of work costs on the floor, or judging an
+  island done: then measure the app's own work and repeat measurements. Nothing else may be drawing
+  while timing, the owner's own running copy of the app included, which a look beforehand can
+  miss: `--time` watches the GPU itself, for a second before and all through its run, and warns
+  that its times are not reliable when anything else used it. Such times are thrown away, never
+  reported. It also gives each stage's time on the GPU.
 - The setup changes: before measuring or judging frame rates, check what it is right now
   (which screen and its refresh rate, whether the eGPU is connected, whether it's on
   battery) rather than assuming the desk. Battery is a sometimes setup, not the floor:
@@ -130,23 +137,23 @@ it's opened. Git keeps every version of a file forever and every clone carries t
 which costs nothing for code but adds a big file's whole size each time it changes.
 
 Layout: `engine/` (shared code), `kits/<name>/`, `islands/<slug>/`, `client/` (the app: launcher
-and updating), `server/` (the Cloudflare Worker), `builds/`, `tools/` (development tooling),
+and updating), `server/` (the Cloudflare Worker), `builds/`, `scripts/` (development scripts),
 `docs/`. Kits use the engine and each other; islands use the engine and the kits they choose; the
 engine never uses a kit or an island, nothing uses an island, and islands never use each other.
 CMake enforces it.
 
 ## Development
 
-- Start a session with `tools\dev.ps1`: it builds the dev build and opens the launcher,
+- Start a session with `scripts\dev.ps1`: it builds the dev build and opens the launcher,
   which rebuilds before starting each island, so an island always runs the latest code.
   F5 in an island restarts it the same way. Islands run from a copy, so building while
   one runs works.
-- A release: raise `version` in `builds/<build>.json`, then `tools\release.ps1 -Publish`
+- A release: raise `version` in `builds/<build>.json`, then `scripts\release.ps1 -Publish`
   builds it, packs it with Velopack (installer, portable zip, update packages) and publishes
   it as a GitHub release, where installed copies find it. Publishing is outward-facing, so it
   needs the owner's go-ahead each time. Commit and push the release's code first, so its tag
   matches it.
-- An island's big files go in its `downloads/` folder, which git ignores; `node tools/cargo.mjs
+- An island's big files go in its `downloads/` folder, which git ignores; `node scripts/cargo.mjs
   <slug>` uploads them to R2 and writes the `downloads.toml` that lists them, which git keeps.
   The dev build uses the folder when it's there, so the island works before any upload.
 - Check your own work without the owner looking: `--headless` renders a frame to a PNG

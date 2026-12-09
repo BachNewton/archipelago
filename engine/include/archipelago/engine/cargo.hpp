@@ -10,7 +10,7 @@
 namespace archipelago {
 
 // An island's files too big for git: listed in its downloads.toml, kept on Cloudflare, and
-// downloaded the first time the island is opened, before it starts. tools/cargo.mjs uploads them
+// downloaded the first time the island is opened, before it starts. scripts/cargo.mjs uploads them
 // from the island's downloads/ folder and writes the list.
 class Cargo {
  public:

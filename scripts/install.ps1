@@ -1,6 +1,6 @@
 # Installs The Archipelago's portable copy for the current user, without an installer:
 #
-#   irm https://raw.githubusercontent.com/BachNewton/archipelago/main/tools/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/BachNewton/archipelago/main/scripts/install.ps1 | iex
 #
 # It downloads the latest release's portable zip and unpacks it into
 # %LOCALAPPDATA%\The Archipelago, adds a Start menu shortcut and starts the app, which then keeps

@@ -2,7 +2,7 @@
 // the SHA-256 of its contents, and islands/<slug>/downloads.toml lists them for the app, which
 // downloads them the first time the island is opened.
 //
-//   node tools/cargo.mjs <slug>
+//   node scripts/cargo.mjs <slug>
 //
 // Files R2 already has are skipped. It refuses to take the bucket past 8 GB: R2's first 10 GB are
 // free, and nothing on Cloudflare may ever cost the owner money. Uploading needs Wrangler signed in
@@ -19,7 +19,7 @@ const kMostBytes = 8 * 1024 ** 3;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const slug = process.argv[2];
-if (!slug) fail("Usage: node tools/cargo.mjs <island slug>");
+if (!slug) fail("Usage: node scripts/cargo.mjs <island slug>");
 const island = join(root, "islands", slug);
 const folder = join(island, "downloads");
 if (!existsSync(folder)) fail(`islands/${slug}/downloads/ doesn't exist: put the island's big files there first.`);
@@ -100,7 +100,7 @@ for (const file of missing) {
 
 const manifest = [
   "# The files this island downloads the first time it's opened, rather than keeping in git: its",
-  "# downloads/ folder as R2 holds it. Written by tools/cargo.mjs, so don't edit it by hand.",
+  "# downloads/ folder as R2 holds it. Written by scripts/cargo.mjs, so don't edit it by hand.",
   ...files.flatMap((file) => ["", "[[file]]", `path = "${file.listed}"`, `sha256 = "${file.hash}"`, `size = ${file.size}`]),
   "",
 ].join("\n");

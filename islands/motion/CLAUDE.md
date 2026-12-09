@@ -5,7 +5,7 @@ around a floor. The owner chose the character, Exo Gray.
 
 - Mixamo's files are too big for git: they're in `downloads/` (not in git), listed in
   `downloads.toml`, and downloaded the first time the island opens. After adding or changing
-  one, run `node tools/cargo.mjs motion`.
+  one, run `node scripts/cargo.mjs motion`.
 - Mixamo settings: the character as FBX Binary in T-pose, with its skin; each animation as
   FBX Binary without the skin, with Exo Gray as the chosen character (Mixamo fits animations
   to the character's proportions), at 30 frames a second (Mixamo's own rate) with no keyframe

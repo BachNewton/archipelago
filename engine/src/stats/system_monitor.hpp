@@ -19,6 +19,7 @@ struct SystemSample {
   float cpuApp = 0.0f;          // this app, as a share of the whole CPU
   std::optional<float> gpuTotal;
   std::optional<float> gpuApp;
+  std::optional<float> gpuOthers;  // everything but this app, where the system reports each process
 };
 
 struct GpuIdentity {

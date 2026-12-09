@@ -65,6 +65,11 @@ float3 starLayer(float3 direction, float cells, float chance, float pixel) {
 
 // One star's light, in lux, at the brightness starLayer gives it.
 static const float kStarLux = 4e-6;
+// The brightness starLayer gives its brightest star; and the faintest a light can be beside what's
+// behind it and still be seen, about what eyes notice in daylight and finer than a screen's steps
+// in the middle tones.
+static const float kBrightestStar = 1.88;
+static const float kFaintestContrast = 0.01;
 
 // The sky through the air, in candela per square meter, exposed for the frame.
 float3 atmosphereSky(float3 direction) {
@@ -75,7 +80,11 @@ float3 atmosphereSky(float3 direction) {
     // The stars, turned with the sky: each a point of light, its brightness spread over its pixel.
     float3 starward = frame.starRotation[0].xyz * direction.x + frame.starRotation[1].xyz * direction.y
                     + frame.starRotation[2].xyz * direction.z;
-    float3 starlight = starLayer(starward, 60.0, 0.05, pixel) + starLayer(starward, 160.0, 0.025, pixel) * 0.35;
+    // Worked out only where the brightest star, undimmed by the air, could show against the sky
+    // behind it: by day even it is too faint a part of the sky's light to see.
+    float brightest = kBrightestStar * kStarLux / (pixel * pixel);
+    bool seen = brightest > dot(color, kLuminance) * kFaintestContrast;
+    float3 starlight = seen ? starLayer(starward, 60.0, 0.05, pixel) + starLayer(starward, 160.0, 0.025, pixel) * 0.35 : 0.0;
     color += (starlight * kStarLux / (pixel * pixel) + kAirglow) * through;
     float size = stars.settings.z;
     if (size > 0.0) {

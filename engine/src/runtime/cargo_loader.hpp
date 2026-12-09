@@ -14,7 +14,7 @@
 namespace archipelago {
 
 // The island's downloads.toml, with each file found where it already is on disk: its downloads/
-// folder in a development build (the files tools/cargo.mjs uploads), or else the cache, where
+// folder in a development build (the files scripts/cargo.mjs uploads), or else the cache, where
 // each file is named by its hash. Files in neither have no location yet.
 Cargo findCargo(const IslandFiles& files, const CargoOptions& options);
 

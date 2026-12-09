@@ -78,7 +78,7 @@ Cargo findCargo(const IslandFiles& files, const CargoOptions& options) {
       fs::path local = fs::path(files.folder) / "downloads" / fs::path(std::u8string(file.path.begin(), file.path.end()));
       if (fs::exists(local)) {
         if (!hasSize(local, file.size)) {
-          log::warn("downloads/{} isn't the file downloads.toml lists: run tools/cargo.mjs to upload it.", file.path);
+          log::warn("downloads/{} isn't the file downloads.toml lists: run scripts/cargo.mjs to upload it.", file.path);
         }
         file.location = local;
         continue;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds The Archipelago on Linux.
 #
-#   tools/build.sh [debug|release|dev] [--run [app arguments]]
+#   scripts/build.sh [debug|release|dev] [--run [app arguments]]
 #
 # dev is the build to work in: its launcher rebuilds the app before starting an island. Start it
 # with --run, so the launcher can find the compiler.

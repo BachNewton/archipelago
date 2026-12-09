@@ -84,9 +84,11 @@ MaterialConstants constantsOf(const Material& material) {
 constexpr std::uint32_t kMaterialsPerPool = 64;
 constexpr std::uint32_t kMaterialPictures = 4;
 
-// What a pass's query counts, in this order: the vertex shader's runs, then the pixel shader's.
-constexpr VkQueryPipelineStatisticFlags kShaderRuns =
-    VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+// What a pass's query counts, in this order: the vertex shader's runs, the pixel shader's, then
+// the compute shaders'.
+constexpr VkQueryPipelineStatisticFlags kShaderRuns = VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT |
+                                                      VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT |
+                                                      VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;
 
 // A picture of one texel, for what a material leaves out.
 std::shared_ptr<const Texture> onePixel(glm::u8vec4 rgba, bool color) {
@@ -224,6 +226,19 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
     queryInfo.pipelineStatistics = kShaderRuns;
     check(vkCreateQueryPool(gpu_.device(), &queryInfo, nullptr, &workQueries_), "Creating the work queries");
   }
+  std::uint32_t familyCount = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(gpu_.physicalDevice(), &familyCount, nullptr);
+  std::vector<VkQueueFamilyProperties> families(familyCount);
+  vkGetPhysicalDeviceQueueFamilyProperties(gpu_.physicalDevice(), &familyCount, families.data());
+  std::uint32_t validBits = families[gpu_.queueFamily()].timestampValidBits;
+  if (validBits > 0) {
+    nanosecondsPerTick_ = properties.limits.timestampPeriod;
+    timestampMask_ = validBits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << validBits) - 1;
+    VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    queryInfo.queryCount = static_cast<std::uint32_t>(kStages.size() + 1);
+    check(vkCreateQueryPool(gpu_.device(), &queryInfo, nullptr, &stageQueries_), "Creating the stage timers");
+  }
 }
 
 Renderer::~Renderer() {
@@ -245,6 +260,7 @@ Renderer::~Renderer() {
   }
   VkDevice device = gpu_.device();
   if (workQueries_) vkDestroyQueryPool(device, workQueries_, nullptr);
+  if (stageQueries_) vkDestroyQueryPool(device, stageQueries_, nullptr);
   destroyImage(gpu_, shadowMap_);
   destroyImage(gpu_, rockNoise_);
   water_.reset();
@@ -918,6 +934,12 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   auto endPass = [&](std::size_t pass) {
     if (queries) vkCmdEndQuery(commands, workQueries_, static_cast<std::uint32_t>(pass));
   };
+  // Timing this frame's stages: a timestamp once everything before it has finished.
+  bool timed = timing_ && stageQueries_;
+  if (timed) vkCmdResetQueryPool(commands, stageQueries_, 0, static_cast<std::uint32_t>(kStages.size() + 1));
+  auto stamp = [&](std::uint32_t at) {
+    if (timed) vkCmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, stageQueries_, at);
+  };
 
   // This frame's instances, grouped by mesh and material: the boxes first, then the models drawn
   // with each mesh and material together. Any new textures are copied to the GPU on the way.
@@ -1093,11 +1115,15 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     double above = std::asin(std::clamp(static_cast<double>(glm::normalize(scene.sunDirection).y), -1.0, 1.0)) + dip;
     finishing.horizon = glm::vec4(static_cast<float>(glm::degrees(above)), 0.0f, 0.0f, 0.0f);
   }
+  stamp(0);
   if (atmosphere) {
     Atmosphere::Settings air{glm::vec4(glm::normalize(scene.sunDirection), 0.0f), glm::vec4(scene.sunColor, 0.0f), finishing.exposure};
     air.settings.x = scene.camera.position.y;
+    beginPass(0);
     atmosphere_->record(commands, air);
+    endPass(0);
   }
+  stamp(1);
 
   // The shadow pass: every shape's depth as the sun sees it, before the scene reads it.
   if (shadows) {
@@ -1121,12 +1147,13 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     VkRect2D shadowScissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
     vkCmdSetViewport(commands, 0, 1, &shadowViewport);
     vkCmdSetScissor(commands, 0, 1, &shadowScissor);
-    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances, 0);
+    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances, 1);
     vkCmdEndRendering(commands);
     imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   }
+  stamp(2);
 
   bool water = scene.water && water_->available();
   if (water) water_->prepare(commands, frame, *scene.water, scene.camera.position, [this](GpuBuffer buffer) { retire({recordings_, {buffer}}); });
@@ -1189,7 +1216,8 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
 
-  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances, 1);
+  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances, 2);
+  stamp(3);
 
   // The sky last, so it's shaded only where nothing else was drawn.
   SkyPushConstants sky{glm::vec4(scene.stars ? 1.0f : 0.0f, scene.camera.verticalFov / static_cast<float>(std::max(1u, size_.height)),
@@ -1197,27 +1225,29 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyLayout_, 0, 1, &frameSet, 0, nullptr);
   vkCmdPushConstants(commands, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
-  beginPass(2);
+  beginPass(3);
   vkCmdDraw(commands, 3, 1, 0, 0);
-  endPass(2);
+  endPass(3);
+  stamp(4);
   if (work) {
-    work->passes[2].draws = 1;
-    work->passes[2].shapes = 1;
-    work->passes[2].triangles = 1;
+    work->passes[3].draws = 1;
+    work->passes[3].shapes = 1;
+    work->passes[3].triangles = 1;
   }
 
   // The water last of all, over what's under it.
   if (water) {
-    beginPass(3);
+    beginPass(4);
     std::uint64_t triangles = water_->draw(commands, frame, frameSet);
-    endPass(3);
+    endPass(4);
     if (work) {
-      work->passes[3].draws = 1;
-      work->passes[3].shapes = 1;
-      work->passes[3].triangles = triangles;
+      work->passes[4].draws = 1;
+      work->passes[4].shapes = 1;
+      work->passes[4].triangles = triangles;
     }
   }
 
+  stamp(5);
   vkCmdEndRendering(commands);
 
   // Finishing: with an atmosphere, the exposure adapts to what was drawn; then the picture is
@@ -1226,7 +1256,12 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-  if (atmosphere) finish_->recordExposure(commands, finishing);
+  if (atmosphere) {
+    beginPass(5);
+    finish_->recordExposure(commands, finishing);
+    endPass(5);
+  }
+  stamp(6);
   VkRenderingAttachmentInfo picture{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   picture.imageView = resolved_.view;
   picture.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1240,19 +1275,21 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBeginRendering(commands, &finishRendering);
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
-  beginPass(4);
+  beginPass(6);
   finish_->recordFinish(commands, finishing);
-  endPass(4);
+  endPass(6);
+  stamp(7);
   if (work) {
-    work->passes[4].draws = 1;
-    work->passes[4].shapes = 1;
-    work->passes[4].triangles = 1;
+    work->passes[6].draws = 1;
+    work->passes[6].shapes = 1;
+    work->passes[6].triangles = 1;
   }
   if (overlay) {
-    beginPass(5);
+    beginPass(7);
     overlay(commands);
-    endPass(5);
+    endPass(7);
   }
+  stamp(8);
   vkCmdEndRendering(commands);
 
   imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -1281,23 +1318,45 @@ Pixels Renderer::capture(const Scene& scene, const Overlay& overlay) {
   return pixels;
 }
 
-void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay, Work* work) {
+void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay, Work* work, StageTimes* times) {
   if (work) *work = {};
-  if (mode_ == Mode::Scene) counting_ = work;
+  if (times) *times = {};
+  if (mode_ == Mode::Scene) {
+    counting_ = work;
+    timing_ = times;
+  }
   gpu_.submitAndWait([&](VkCommandBuffer commands) { record(commands, 0, scene, overlay); });
+  if (timing_ && stageQueries_) {
+    std::array<std::uint64_t, kStages.size() + 1> ticks{};
+    check(vkGetQueryPoolResults(gpu_.device(), stageQueries_, 0, static_cast<std::uint32_t>(ticks.size()), sizeof(ticks), ticks.data(),
+                                sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+          "Reading the stage timers");
+    for (std::size_t i = 0; i < kStages.size(); ++i) {
+      std::uint64_t elapsed = ((ticks[i + 1] & timestampMask_) - (ticks[i] & timestampMask_)) & timestampMask_;
+      timing_->milliseconds[i] = static_cast<double>(elapsed) * nanosecondsPerTick_ / 1e6;
+    }
+    timing_->measured = true;
+  }
+  timing_ = nullptr;
   if (!counting_) return;
   counting_ = nullptr;
   work->shaderRunsCounted = workQueries_ != VK_NULL_HANDLE;
   for (std::size_t i = 0; i < work->passes.size() && workQueries_; ++i) {
     Work::Pass& pass = work->passes[i];
     if (!pass.happened) continue;
-    std::uint64_t runs[2];
+    std::uint64_t runs[3];
     check(vkGetQueryPoolResults(gpu_.device(), workQueries_, static_cast<std::uint32_t>(i), 1, sizeof(runs), runs, sizeof(runs),
                                 VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
           "Reading the frame's work");
     pass.vertexRuns = runs[0];
     pass.pixelRuns = runs[1];
+    pass.computeRuns = runs[2];
   }
+  // The scene's color, eight bytes a sample, and its depth, four; resolved to color alone.
+  std::uint64_t pixels = std::uint64_t{size_.width} * size_.height;
+  work->samples = static_cast<std::uint32_t>(samples_);
+  work->drawnBytes = pixels * work->samples * (8 + 4);
+  work->resolvedBytes = samples_ == VK_SAMPLE_COUNT_1_BIT ? 0 : pixels * 8;
   for (const auto& [key, texture] : textures_) work->textureBytes += texture.bytes;
   for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.vertices.size + mesh.influences.size + mesh.colors.size + mesh.indices.size;
   VmaTotalStatistics statistics;

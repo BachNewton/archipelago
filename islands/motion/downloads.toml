@@ -1,5 +1,5 @@
 # The files this island downloads the first time it's opened, rather than keeping in git: its
-# downloads/ folder as R2 holds it. Written by tools/cargo.mjs, so don't edit it by hand.
+# downloads/ folder as R2 holds it. Written by scripts/cargo.mjs, so don't edit it by hand.
 
 [[file]]
 path = "Exo Gray.fbx"

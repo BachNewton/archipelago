@@ -2,7 +2,7 @@
 # and the update packages) and, with -Publish, publishes it as a release of the build's GitHub
 # repository, where installed copies find it as an update.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\release.ps1 [-Build archipelago] [-Publish]
+#   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 [-Build archipelago] [-Publish]
 #
 # The version is the one in builds\<build>.json: raise it there before publishing. Publishing
 # uses the GitHub CLI's token for the BachNewton account. Needs vpk (dotnet tool install -g vpk)

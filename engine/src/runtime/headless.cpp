@@ -16,6 +16,7 @@
 #include "ui/ui.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -43,8 +44,8 @@ void reportWork(const render::Renderer::Work& work, const physics::World::Counts
                 const std::string& gpu) {
   double pixels = static_cast<double>(options.width) * options.height;
   log::info("Work for frame {} at {}x{}, on {}:", options.frames, options.width, options.height, gpu);
-  log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9}", "pass", "draws", "shapes", "triangles", "vertex runs", "pixel runs",
-            "per pixel");
+  log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9} {:>13}", "pass", "draws", "shapes", "triangles", "vertex runs",
+            "pixel runs", "per pixel", "compute runs");
   for (std::size_t i = 0; i < work.passes.size(); ++i) {
     const render::Renderer::Work::Pass& pass = work.passes[i];
     if (!pass.happened) {
@@ -52,16 +53,20 @@ void reportWork(const render::Renderer::Work& work, const physics::World::Counts
       continue;
     }
     // The interface draws itself, so only its shader runs are counted; shadows' pixels are the
-    // shadow map's, not the picture's.
-    bool interface = std::string_view(pass.name) == "interface";
-    bool shadows = i == 0;
+    // shadow map's, not the picture's; and the sky tables and the exposure are compute alone.
+    std::string_view name = pass.name;
+    bool drawCounts = name != "interface" && name != "sky tables" && name != "exposure";
+    bool shadows = name == "shadows";
     bool runs = work.shaderRunsCounted;
-    log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9}", pass.name, interface ? "-" : grouped(pass.draws),
-              interface ? "-" : grouped(pass.shapes), interface ? "-" : grouped(pass.triangles), runs ? grouped(pass.vertexRuns) : "-",
-              runs ? grouped(pass.pixelRuns) : "-",
-              runs && !shadows ? std::format("{:.2f}", static_cast<double>(pass.pixelRuns) / pixels) : "");
+    log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9} {:>13}", pass.name, drawCounts ? grouped(pass.draws) : "-",
+              drawCounts ? grouped(pass.shapes) : "-", drawCounts ? grouped(pass.triangles) : "-",
+              runs ? grouped(pass.vertexRuns) : "-", runs ? grouped(pass.pixelRuns) : "-",
+              runs && !shadows && name != "sky tables" && name != "exposure" ? std::format("{:.2f}", static_cast<double>(pass.pixelRuns) / pixels) : "",
+              runs ? grouped(pass.computeRuns) : "-");
   }
   if (!work.shaderRunsCounted) log::info("  (this GPU can't count shader runs)");
+  log::info("  Pictures: drawn at {} sample(s) a pixel, {} cleared and drawn over{}", work.samples, megabytes(work.drawnBytes),
+            work.resolvedBytes ? std::format(", resolved into {}", megabytes(work.resolvedBytes)) : "");
   log::info("  GPU memory: {} in use; textures {}, meshes {}", megabytes(work.gpuBytes), megabytes(work.textureBytes),
             megabytes(work.meshBytes));
   log::info("  Physics: {} bodies, {} awake", grouped(physics.bodies), grouped(physics.awake));
@@ -134,9 +139,27 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   std::uint64_t frameNumber = 0;
   render::Renderer::Overlay drawUi = [&](VkCommandBuffer commands) { ui.render(commands, size, frameNumber); };
 
-  // Timed frames, each simulated and drawn in turn: whole frames, and their two halves.
+  // Timed frames, each simulated and drawn in turn: whole frames, their two halves, and the stages
+  // of drawing on the GPU.
   if (options.timedFrames > 0) {
+    // Times mean nothing while anything else draws on the GPU, the owner's own copy of the app
+    // included: the GPU is watched for a second before timing and all through it, and the report
+    // says how much else used it.
+    stats::SystemMonitor watcher(stats::GpuIdentity{gpu.vendorId(), gpu.luid()});
+    std::optional<float> othersMost;
+    auto watch = [&](bool idle) {
+      std::optional<stats::SystemSample> sample = watcher.latest();
+      if (!sample) return;
+      // Where the system can't tell processes apart, only while this app is idle does the whole
+      // GPU's use show everything else's.
+      std::optional<float> others = sample->gpuOthers ? sample->gpuOthers : idle ? sample->gpuTotal : std::nullopt;
+      if (others) othersMost = std::max(othersMost.value_or(0.0f), *others);
+    };
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    watch(true);
     std::vector<double> frames, simulating, drawing;
+    std::array<std::vector<double>, render::Renderer::kStages.size()> stages;
+    bool stagesMeasured = false;
     using Clock = std::chrono::steady_clock;
     auto since = [](Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); };
     for (int frame = 0; frame < options.timedFrames; ++frame) {
@@ -151,20 +174,42 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
         ui.update();
       }
       ++frameNumber;
-      renderer.drawAndWait(timed, drawUi);
+      render::Renderer::StageTimes times;
+      renderer.drawAndWait(timed, drawUi, nullptr, &times);
       drawing.push_back(since(drawStart));
+      stagesMeasured = times.measured;
+      for (std::size_t i = 0; i < stages.size(); ++i) stages[i].push_back(times.milliseconds[i]);
       frames.push_back(since(start));
       if (statsOverlay) statsOverlay->recordFrame(static_cast<float>(frames.back() / 1000.0));
+      watch(false);
     }
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));  // a sample that ends with the timing
+    watch(false);
     auto report = [&](const char* what, std::vector<double> ms) {
       std::ranges::sort(ms);
       auto at = [&](double fraction) { return ms[static_cast<std::size_t>(fraction * static_cast<double>(ms.size() - 1))]; };
       log::info("  {:<11} slowest {:6.2f} ms, 99th percentile {:6.2f} ms, median {:6.2f} ms", what, ms.back(), at(0.99), at(0.5));
     };
+    // Anything else drawing shows as a few percent at the least; the desktop's own drawing, as a
+    // window moves, can reach about that.
+    constexpr float kOthersAllowed = 3.0f;
+    if (!othersMost) {
+      log::warn("Couldn't see whether anything else used the GPU while timing: check before trusting these times.");
+    } else if (*othersMost > kOthersAllowed) {
+      log::warn("Something else used up to {:.0f}% of the GPU while timing: these times are NOT reliable. Close what's "
+                "drawing (another copy of the app?) and time again, or count the work (--work) instead.",
+                *othersMost);
+    } else {
+      log::info("Nothing else used the GPU while timing (at most {:.1f}%).", *othersMost);
+    }
     log::info("Timed {} frames at {}x{}:", frames.size(), options.width, options.height);
     report("frame", frames);
     report("simulating", simulating);
     report("drawing", drawing);
+    if (stagesMeasured) {
+      log::info("  on the GPU, by stage:");
+      for (std::size_t i = 0; i < stages.size(); ++i) report(render::Renderer::kStages[i], stages[i]);
+    }
   }
 
   if (options.recordSeconds > 0.0) {

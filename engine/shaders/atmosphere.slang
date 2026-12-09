@@ -134,7 +134,7 @@ void skyViewMain(uint3 id: SV_DispatchThreadID) {
     // twilight, neighboring directions don't line up into stripes; and different for each step,
     // by the golden ratio, so that where the light changes smoothly, as in the haze's glow around
     // the sun, the steps' errors cancel rather than add up into a mottle.
-    const int steps = 128;
+    const int steps = 32;
     float start = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
     float3 throughput = 1.0;
     float3 radiance = 0.0;

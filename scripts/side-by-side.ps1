@@ -1,7 +1,7 @@
 # Puts video clips side by side in one video, each with a label above it, so versions of one
 # moment can be compared as they play. The clips should be the same size and length.
 #
-#   tools\side-by-side.ps1 -Clips a.mp4, b.mp4 -Labels "A  now", "B  slower" -Out compare.mp4
+#   scripts\side-by-side.ps1 -Clips a.mp4, b.mp4 -Labels "A  now", "B  slower" -Out compare.mp4
 param(
     [Parameter(Mandatory)] [string[]] $Clips,
     [Parameter(Mandatory)] [string[]] $Labels,

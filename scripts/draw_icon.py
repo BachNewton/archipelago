@@ -1,7 +1,7 @@
 """Draws The Archipelago's icon (a white and a Falu-red sail over deep water, on a pale sky)
 as builds/archipelago.ico, with every size Windows uses, and builds/archipelago.png.
 
-    python tools/draw_icon.py
+    python scripts/draw_icon.py
 """
 from pathlib import Path
 

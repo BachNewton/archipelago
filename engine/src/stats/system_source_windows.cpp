@@ -111,8 +111,11 @@ class WindowsSource final : public SystemMonitor::Source {
         for (const auto& [key, value] : engines) most = std::max(most, value);
         return static_cast<float>(std::clamp(most, 0.0, 100.0));
       };
+      std::map<std::wstring, double> others = total;
+      for (const auto& [key, value] : app) others[key] -= value;
       sample.gpuTotal = busiest(total);
       sample.gpuApp = busiest(app);
+      sample.gpuOthers = busiest(others);
     }
     return sample;
   }
