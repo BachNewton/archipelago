@@ -37,6 +37,7 @@ class DevWatcher {
   void run();
   void push(DevEvent event);
   void compileShader(const std::filesystem::path& shader, std::chrono::system_clock::time_point savedAt);
+  static bool isShaderItself(const std::filesystem::path& path);
 
   std::filesystem::path islandFolder_;
   std::filesystem::path shaderFolder_;

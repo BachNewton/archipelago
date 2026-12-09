@@ -96,10 +96,29 @@ void DevWatcher::run() {
       tuning = std::move(now);
     }
     Times now = scan(shaderFolder_, isShader);
-    for (const auto& shader : changed(shaders, now)) compileShader(shader, savedAt(now[shader]));
+    // A shared file, included by shaders rather than one itself, recompiles every shader.
+    std::map<std::filesystem::path, std::chrono::system_clock::time_point> toCompile;
+    for (const auto& shader : changed(shaders, now)) {
+      auto saved = savedAt(now[shader]);
+      if (isShaderItself(shader)) {
+        toCompile[shader] = saved;
+      } else {
+        for (const auto& [path, time] : now) {
+          if (isShaderItself(path)) toCompile[path] = saved;
+        }
+      }
+    }
+    for (const auto& [shader, saved] : toCompile) compileShader(shader, saved);
     shaders = std::move(now);
     lock.lock();
   }
+}
+
+// Whether a shader file is a shader of its own, with entry points, rather than one shaders include.
+bool DevWatcher::isShaderItself(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  return text.find("[shader(") != std::string::npos;
 }
 
 void DevWatcher::compileShader(const std::filesystem::path& shader, std::chrono::system_clock::time_point saved) {

@@ -47,6 +47,10 @@ struct FrameData {
   Light lights[Scene::kMaxLights];
   glm::vec4 shadowMatrix[4];  // columns
   glm::vec4 shadowSettings;
+  glm::vec4 skySettings;  // x: 1 with an atmosphere; y: 1 when the moon casts the shadows
+  glm::vec4 moonDirection;
+  glm::vec4 moonColor;
+  glm::vec4 starRotation[3];  // columns
 };
 
 constexpr VkFormat kShadowFormat = VK_FORMAT_D32_SFLOAT;
@@ -164,6 +168,12 @@ void flush(Gpu& gpu, const GpuBuffer& buffer) { vmaFlushAllocation(gpu.allocator
 
 }  // namespace
 
+glm::vec3 Renderer::shadowCaster(const Scene& scene) {
+  glm::vec3 sun = glm::normalize(scene.sunDirection);
+  if (scene.sky == Sky::Atmosphere && sun.y < -0.01f && scene.moonDirection.y > 0.0f) return glm::normalize(scene.moonDirection);
+  return sun;
+}
+
 Renderer::ShadowArea Renderer::shadowArea(const Scene& scene, float aspect) {
   const Camera& camera = scene.camera;
   glm::vec3 forward = glm::normalize(camera.target - camera.position);
@@ -176,7 +186,7 @@ Renderer::ShadowArea Renderer::shadowArea(const Scene& scene, float aspect) {
   ShadowArea area;
   area.halfSize = std::sqrt(distance * distance * 0.25f + halfWidth * halfWidth + halfHeight * halfHeight);
   area.texel = 2.0f * area.halfSize / static_cast<float>(kShadowMapSize);
-  area.toSun = glm::normalize(scene.sunDirection);
+  area.toSun = shadowCaster(scene);
   glm::vec3 helper = std::abs(area.toSun.y) < 0.95f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
   area.right = glm::normalize(glm::cross(helper, area.toSun));
   area.up = glm::cross(area.toSun, area.right);
@@ -204,6 +214,8 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   plain_ = plain;
   createShadowMap();
   createRockNoise();
+  atmosphere_ = std::make_unique<Atmosphere>(gpu_);
+  finish_ = std::make_unique<Finish>(gpu_, colorFormat_, atmosphere_->lighting());
   createFrameData();
   createMaterials();
   createLitPipelines(shaderCode("lit"));
@@ -238,6 +250,8 @@ Renderer::~Renderer() {
   if (workQueries_) vkDestroyQueryPool(device, workQueries_, nullptr);
   destroyImage(gpu_, shadowMap_);
   destroyImage(gpu_, rockNoise_);
+  finish_.reset();
+  atmosphere_.reset();
   for (VkSampler sampler : {shadowSampler_, rockSampler_, materialSampler_}) {
     if (sampler) vkDestroySampler(device, sampler, nullptr);
   }
@@ -268,9 +282,12 @@ void Renderer::createTargets() {
     return;
   }
   if (samples_ != VK_SAMPLE_COUNT_1_BIT) {
-    multisampled_ = createImage(gpu_, colorFormat_, size_, samples_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+    multisampled_ = createImage(gpu_, hdrFormat_, size_, samples_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
                                 VK_IMAGE_ASPECT_COLOR_BIT);
   }
+  hdr_ = createImage(gpu_, hdrFormat_, size_, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                     VK_IMAGE_ASPECT_COLOR_BIT);
+  finish_->setPicture(hdr_.view);
   resolved_ = createImage(gpu_, colorFormat_, size_, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT);
   depth_ = createImage(gpu_, depthFormat_, size_, samples_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
@@ -279,6 +296,7 @@ void Renderer::createTargets() {
 
 void Renderer::destroyTargets() {
   destroyImage(gpu_, multisampled_);
+  destroyImage(gpu_, hdr_);
   destroyImage(gpu_, resolved_);
   destroyImage(gpu_, depth_);
 }
@@ -295,6 +313,10 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
   } else if (name == "sky") {
     vkDestroyPipeline(gpu_.device(), skyPipeline_, nullptr);
     skyPipeline_ = createPipeline(spirv, skyLayout_, PipelineKind::Sky);
+  } else if (name == "atmosphere") {
+    atmosphere_->reloadShader(spirv);
+  } else if (name == "finish") {
+    finish_->reloadShader(spirv);
   }
 }
 
@@ -305,16 +327,19 @@ void Renderer::createFrameData() {
       {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+      {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
   };
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 4;
+  layoutInfo.bindingCount = 7;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &frameLayout_), "Creating the frame data layout");
 
   VkDescriptorPoolSize poolSizes[] = {
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight},
-      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2},
-      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 4},
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight * 2},
   };
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   poolInfo.maxSets = kFramesInFlight;
@@ -360,6 +385,19 @@ void Renderer::createFrameData() {
     writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     writes[3].pBufferInfo = &posesInfo;
     vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+    // The atmosphere's pictures and the frame's light, which every frame shares.
+    VkDescriptorImageInfo transmittanceInfo{atmosphere_->sampler(), atmosphere_->transmittance(), VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorImageInfo skyViewInfo{atmosphere_->sampler(), atmosphere_->skyView(), VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorBufferInfo lightingInfo{atmosphere_->lighting().buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet airWrites[3] = {
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, frameSets_[i], 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &transmittanceInfo,
+         nullptr, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, frameSets_[i], 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &skyViewInfo,
+         nullptr, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, frameSets_[i], 6, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &lightingInfo,
+         nullptr},
+    };
+    vkUpdateDescriptorSets(device, 3, airWrites, 0, nullptr);
   }
 }
 
@@ -590,7 +628,7 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
 
   VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
   rendering.colorAttachmentCount = shadow ? 0 : 1;
-  rendering.pColorAttachmentFormats = &colorFormat_;
+  rendering.pColorAttachmentFormats = &hdrFormat_;
   rendering.depthAttachmentFormat = shadow ? kShadowFormat : depthFormat_;
   if (shadow) blend.attachmentCount = 0;
 
@@ -1007,6 +1045,13 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     const PointLight& light = scene.lights[i];
     data.lights[i] = {glm::vec4(light.position, std::max(light.radius, 1e-3f)), glm::vec4(light.color, 0.0f)};
   }
+  bool atmosphere = scene.sky == Sky::Atmosphere;
+  glm::vec3 caster = shadowCaster(scene);
+  bool moonShadows = atmosphere && caster != glm::normalize(scene.sunDirection);
+  data.skySettings = glm::vec4(atmosphere ? 1.0f : 0.0f, moonShadows ? 1.0f : 0.0f, 0.0f, 0.0f);
+  data.moonDirection = glm::vec4(glm::normalize(scene.moonDirection), 0.0f);
+  data.moonColor = glm::vec4(scene.moonColor, 0.0f);
+  for (int c = 0; c < 3; ++c) data.starRotation[c] = glm::vec4(scene.starRotation[c], 0.0f);
   bool shadows = scene.shadows && !batches.empty();
   if (shadows) {
     ShadowArea area = shadowArea(scene, aspect);
@@ -1019,6 +1064,19 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   std::memcpy(frameData.mapped, &data, sizeof(data));
   flush(gpu_, frameData);
   VkDescriptorSet frameSet = frameSets_[frame % kFramesInFlight];
+
+  // With an atmosphere, the sky and the light on the ground first, which everything drawn reads;
+  // the exposure settles at once on the first such frame, then adapts.
+  bool settle = atmosphere && !settled_;
+  settled_ = atmosphere;
+  Finish::Constants finishing{glm::vec4(atmosphere ? 1.0f : 0.0f, 0.0f, static_cast<float>(recordings_ % 1024), 0.0f),
+                              glm::vec4(0.0f, settle ? 1.0f : 0.0f, frameSeconds_, scene.exposureCompensation)};
+  if (atmosphere) {
+    Atmosphere::Settings air{glm::vec4(glm::normalize(scene.sunDirection), 0.0f), glm::vec4(scene.sunColor, 0.0f),
+                             glm::vec4(glm::normalize(scene.moonDirection), 0.0f), glm::vec4(scene.moonColor, 0.0f), finishing.exposure};
+    air.settings.x = scene.camera.position.y;
+    atmosphere_->record(commands, air);
+  }
 
   // The shadow pass: every shape's depth as the sun sees it, before the scene reads it.
   if (shadows) {
@@ -1049,8 +1107,11 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   }
 
-  // Attachments start fresh each frame. The barriers also wait for the previous frame's copy
-  // out of the resolved image to finish before drawing over it.
+  // Attachments start fresh each frame. The barriers also wait for the previous frame's reading of
+  // the drawn picture and copy out of the finished one before drawing over them.
+  imageBarrier(commands, hdr_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
   imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -1067,19 +1128,20 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depthStages,
                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 
-  // The sky color is linear; the attachment stores sRGB, so clearing with it shows the same color as haze.
+  // The sky color is linear, as the picture is, so clearing with it shows the same color as haze.
   VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  color.clearValue.color = {{scene.skyColor.r, scene.skyColor.g, scene.skyColor.b, 1.0f}};
+  glm::vec3 clear = atmosphere ? glm::vec3(0.0f) : scene.skyColor;
+  color.clearValue.color = {{clear.r, clear.g, clear.b, 1.0f}};
   if (multisampled_.image) {
     color.imageView = multisampled_.view;
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-    color.resolveImageView = resolved_.view;
+    color.resolveImageView = hdr_.view;
     color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
   } else {
-    color.imageView = resolved_.view;
+    color.imageView = hdr_.view;
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
   }
@@ -1122,29 +1184,40 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
 
   vkCmdEndRendering(commands);
 
-  if (overlay) {
-    imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    VkRenderingAttachmentInfo picture{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    picture.imageView = resolved_.view;
-    picture.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    picture.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    picture.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingInfo overlayRendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    overlayRendering.renderArea = {{0, 0}, size_};
-    overlayRendering.layerCount = 1;
-    overlayRendering.colorAttachmentCount = 1;
-    overlayRendering.pColorAttachments = &picture;
-    vkCmdBeginRendering(commands, &overlayRendering);
-    vkCmdSetViewport(commands, 0, 1, &viewport);
-    vkCmdSetScissor(commands, 0, 1, &scissor);
-    beginPass(3);
-    overlay(commands);
-    endPass(3);
-    vkCmdEndRendering(commands);
+  // Finishing: with an atmosphere, the exposure adapts to what was drawn; then the picture is
+  // finished into the image, and the overlay drawn over it.
+  imageBarrier(commands, hdr_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  if (atmosphere) finish_->recordExposure(commands, finishing);
+  VkRenderingAttachmentInfo picture{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  picture.imageView = resolved_.view;
+  picture.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  picture.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  picture.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo finishRendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  finishRendering.renderArea = {{0, 0}, size_};
+  finishRendering.layerCount = 1;
+  finishRendering.colorAttachmentCount = 1;
+  finishRendering.pColorAttachments = &picture;
+  vkCmdBeginRendering(commands, &finishRendering);
+  vkCmdSetViewport(commands, 0, 1, &viewport);
+  vkCmdSetScissor(commands, 0, 1, &scissor);
+  beginPass(3);
+  finish_->recordFinish(commands, finishing);
+  endPass(3);
+  if (work) {
+    work->passes[3].draws = 1;
+    work->passes[3].shapes = 1;
+    work->passes[3].triangles = 1;
   }
+  if (overlay) {
+    beginPass(4);
+    overlay(commands);
+    endPass(4);
+  }
+  vkCmdEndRendering(commands);
 
   imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,

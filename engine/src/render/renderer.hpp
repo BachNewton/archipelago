@@ -2,6 +2,8 @@
 
 #include <archipelago/render/scene.hpp>
 
+#include "render/atmosphere.hpp"
+#include "render/finish.hpp"
 #include "render/gpu.hpp"
 #include "render/resources.hpp"
 
@@ -23,7 +25,9 @@ struct Pixels {
 };
 
 // Draws a Scene into an image of its own. A window then copies that image to the screen, and
-// a headless run copies it back to memory, so both see exactly the same picture.
+// a headless run copies it back to memory, so both see exactly the same picture. The scene is
+// drawn into a picture whose light can be brighter than a screen shows, then finished into the
+// image: exposed and rolled off with an atmosphere, as it is without one.
 class Renderer {
  public:
   static constexpr std::uint32_t kFramesInFlight = 2;
@@ -43,6 +47,10 @@ class Renderer {
   // Draws over the finished 3D picture, such as the UI. It records into a rendering pass on the
   // picture itself, with the viewport and scissor covering it.
   using Overlay = std::function<void(VkCommandBuffer)>;
+
+  // How long since the last frame drawn, which the exposure adapts over; a recording's frames are
+  // evenly apart, so its exposure adapts the same way every run.
+  void setFrameSeconds(float seconds) { frameSeconds_ = seconds; }
 
   // Records drawing `scene`, then `overlay` if given. Afterwards image() holds the picture, ready
   // to be copied from (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL). `frame` picks this frame's share of
@@ -64,9 +72,12 @@ class Renderer {
     float texel;                 // one texel's width, in meters
   };
   static ShadowArea shadowArea(const Scene& scene, float aspect);
+  // Toward what casts the shadows: the sun, or with an atmosphere, the moon while the sun is down
+  // and the moon up.
+  static glm::vec3 shadowCaster(const Scene& scene);
 
-  // Replaces one of the scene's shaders ("lit" or "sky") with a recompiled one. Waits for the GPU
-  // to be idle.
+  // Replaces one of the scene's shaders ("lit", "sky", "atmosphere" or "finish") with a recompiled
+  // one. Waits for the GPU to be idle.
   void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
 
   // The work one frame asks of the GPU, counted rather than timed: the same frame counts exactly
@@ -85,8 +96,9 @@ class Renderer {
       std::uint64_t pixelRuns = 0;
       bool happened = false;
     };
-    // The sun's shadows, the scene's shapes, the sky behind them, and the interface over them.
-    std::array<Pass, 4> passes{Pass{"shadows"}, Pass{"shapes"}, Pass{"sky"}, Pass{"interface"}};
+    // The sun's shadows, the scene's shapes, the sky behind them, finishing the picture, and the
+    // interface over it.
+    std::array<Pass, 5> passes{Pass{"shadows"}, Pass{"shapes"}, Pass{"sky"}, Pass{"finish"}, Pass{"interface"}};
     bool shaderRunsCounted = false;
     std::uint64_t textureBytes = 0;  // the textures' GPU copies, with their smaller versions
     std::uint64_t meshBytes = 0;     // the meshes' GPU copies
@@ -158,9 +170,17 @@ class Renderer {
   VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
   VkExtent2D size_;
 
-  GpuImage multisampled_;  // drawn into when multisampling, then averaged into resolved_
+  // The scene is drawn into hdr_ (through multisampled_ when multisampling, averaged into hdr_),
+  // in light that can be brighter than a screen shows, then finished into resolved_.
+  VkFormat hdrFormat_ = VK_FORMAT_R16G16B16A16_SFLOAT;
+  GpuImage multisampled_;
+  GpuImage hdr_;
   GpuImage resolved_;
   GpuImage depth_;
+  std::unique_ptr<Atmosphere> atmosphere_;
+  std::unique_ptr<Finish> finish_;
+  float frameSeconds_ = 1.0f / 60.0f;
+  bool settled_ = false;  // whether the exposure has settled on an atmosphere since the last frame without one
 
   VkDescriptorSetLayout frameLayout_ = VK_NULL_HANDLE;
   VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;

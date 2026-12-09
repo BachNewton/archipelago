@@ -52,7 +52,7 @@ void reportWork(const render::Renderer::Work& work, const physics::World::Counts
     }
     // The interface draws itself, so only its shader runs are counted; shadows' pixels are the
     // shadow map's, not the picture's.
-    bool interface = i == 3;
+    bool interface = i == 4;
     bool shadows = i == 0;
     bool runs = work.shaderRunsCounted;
     log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9}", pass.name, interface ? "-" : grouped(pass.draws),
@@ -171,6 +171,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     const int perSecond = options.recordFramesPerSecond;
     const int count = static_cast<int>(std::lround(options.recordSeconds * perSecond));
     VideoWriter video(options.output, size.width, size.height, perSecond);
+    renderer.setFrameSeconds(1.0f / static_cast<float>(perSecond));
     const double start = time;
     for (int frame = 0; frame < count && !context.quitRequested(); ++frame) {
       double at = start + static_cast<double>(frame) / perSecond;

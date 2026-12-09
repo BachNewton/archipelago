@@ -29,6 +29,18 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
   for another character still fits) and the root's movement less the ground it covers and its
   turning about the vertical, which the clip keeps as `travel` and `turn` for the island to move
   and turn the model by.
+- Light: the scene is drawn into a picture whose light can be brighter than a screen shows,
+  then finished onto the screen. A plain sky (`Sky::Plain`) shows colors as they are, 1 being
+  full brightness, as most islands use. An atmosphere (`Sky::Atmosphere`) is Earth's air after
+  Hillaire's 2020 method: its light is real light in lux and candela, from the sun and moon
+  where the scene puts them; the GPU works out the sky, the light on the ground and the haze
+  from them each frame (`atmosphere.slang`), and an exposure that adapts over about a second
+  as eyes do, from noon to a dark night, settling at once on an island's first frame so a
+  single headless frame is right. Highlights roll off with Khronos' PBR Neutral, which keeps
+  colors true up to near full brightness: the owner chose it over AgX and ACES for Skerry's
+  sunsets. Dark scenes are seen as by night vision, colors fading to a cool grey. A night has
+  a few times the real sky's own glow, so a moonless one still shows the land against the
+  horizon.
 - `assets::loadModel` reads a model file into meshes and materials. A material is up to three
   pictures (color, normal map, shine) as FBX's Phong shading has them; normal maps need no
   tangents, which the shader works out per pixel, and their green points toward the picture's

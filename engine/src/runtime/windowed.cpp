@@ -268,7 +268,9 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
         float age = std::chrono::duration<float>(std::chrono::system_clock::now() - change.savedAt).count();
         switch (change.kind) {
           case DevEvent::Kind::ShaderCompiled: {
-            if (change.name == "lit" || change.name == "sky") renderer.reloadShader(change.name, change.spirv);
+            if (change.name == "lit" || change.name == "sky" || change.name == "atmosphere" || change.name == "finish") {
+              renderer.reloadShader(change.name, change.spirv);
+            }
             if (change.name == "ui") ui.reloadShader(change.spirv);
             std::string message = std::format("Shader {} reloaded {:.2f} s after the save", change.name, age);
             notices.info(message);
@@ -337,6 +339,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
       lap(sections.interface);
 
       presenter.setLimitToDisplay(settings.limitToDisplay);
+      renderer.setFrameSeconds(seconds);
       render::Scene scene;
       island->draw(context, scene);
       if (settings.showShadowArea && scene.shadows) {

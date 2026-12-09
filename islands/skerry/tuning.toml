@@ -1,0 +1,26 @@
+# Skerry's tuning values. Saving this file changes them in the running app.
+
+[camera]
+turn_speed = 1.8          # radians a second, from the keys
+stick_turn_speed = 2.4    # radians a second, from a stick at full tilt
+mouse_turn = 0.005        # radians per pixel the mouse moves
+zoom_speed = 14.0         # meters a second, from keys and triggers
+
+[clock]
+year = 2026
+month = 8
+day = 25
+start_hour = 19.0       # local time (EEST) when the island opens
+day_minutes = 20.0      # real minutes a whole day takes
+
+[place]
+sea_azimuth = 240.0     # degrees from north toward east that the shore faces the open sea
+
+[granite]
+color = [0.42, 0.33, 0.30]   # linear RGB: the archipelago's pink-grey granite
+
+[sand]
+color = [0.55, 0.47, 0.36]
+
+[water]
+color = [0.02, 0.05, 0.06]

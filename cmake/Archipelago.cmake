@@ -56,7 +56,37 @@ function(archipelago_warnings target)
   endif()
 endfunction()
 
-# Declares an island: islands/<slug>/ builds archipelago_island_<slug>, which may use only the engine.
+# Declares a kit: kits/<name>/ builds archipelago_kit_<name>, with its headers in its include/
+# folder. A kit uses the engine, and other kits through archipelago_use_kits; never an island.
+function(archipelago_add_kit name)
+  set(target archipelago_kit_${name})
+  add_library(${target} STATIC ${ARGN})
+  target_link_libraries(${target} PUBLIC archipelago::engine)
+  target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  archipelago_warnings(${target})
+  set_property(DIRECTORY PROPERTY ARCHIPELAGO_TARGET ${target})
+  set_property(GLOBAL APPEND PROPERTY ARCHIPELAGO_KIT_TARGETS ${target})
+endfunction()
+
+# Lets the island or kit this folder declares use the kits named, after its archipelago_add_island
+# or archipelago_add_kit:
+#
+#   archipelago_use_kits(orbit_camera sky_clock)
+function(archipelago_use_kits)
+  get_property(target DIRECTORY PROPERTY ARCHIPELAGO_TARGET)
+  if(NOT target)
+    message(FATAL_ERROR "archipelago_use_kits comes after archipelago_add_island or archipelago_add_kit.")
+  endif()
+  foreach(kit IN LISTS ARGN)
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/kits/${kit}/CMakeLists.txt")
+      message(FATAL_ERROR "${target} uses the kit '${kit}', but kits/${kit}/ does not exist.")
+    endif()
+    target_link_libraries(${target} PRIVATE archipelago_kit_${kit})
+  endforeach()
+endfunction()
+
+# Declares an island: islands/<slug>/ builds archipelago_island_<slug>, which uses the engine and
+# the kits it names with archipelago_use_kits.
 # Its tuning.toml and downloads.toml, if it has them, are embedded, and its folder is known to
 # development builds so the running island can watch it and find its downloads/ folder.
 function(archipelago_add_island slug)
@@ -65,6 +95,7 @@ function(archipelago_add_island slug)
   target_link_libraries(${target} PRIVATE archipelago::engine)
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   archipelago_warnings(${target})
+  set_property(DIRECTORY PROPERTY ARCHIPELAGO_TARGET ${target})
 
   set(tuning "${CMAKE_CURRENT_SOURCE_DIR}/tuning.toml")
   set(files_source "${CMAKE_CURRENT_BINARY_DIR}/generated/island_files.cpp")
@@ -160,11 +191,13 @@ function(archipelago_add_shaders target)
   endif()
 endfunction()
 
-# Enforces the layout's rule: islands depend on the engine, the engine never depends on an island,
-# and islands never depend on each other. A build that breaks it fails at configure time.
+# Enforces the layout's rule: the engine uses no kit and no island; kits use the engine and each
+# other, never an island; islands use the engine and kits, never each other. A build that breaks
+# it fails at configure time.
 function(archipelago_check_dependencies)
   get_property(islands GLOBAL PROPERTY ARCHIPELAGO_ISLAND_TARGETS)
-  foreach(target archipelago_engine ${islands})
+  get_property(kits GLOBAL PROPERTY ARCHIPELAGO_KIT_TARGETS)
+  foreach(target archipelago_engine ${kits} ${islands})
     get_target_property(links ${target} LINK_LIBRARIES)
     if(NOT links)
       continue()
@@ -172,7 +205,10 @@ function(archipelago_check_dependencies)
     foreach(link IN LISTS links)
       string(REGEX REPLACE "^\\$<LINK_ONLY:(.*)>$" "\\1" link "${link}")
       if(link MATCHES "^archipelago_island_" AND NOT link STREQUAL target)
-        message(FATAL_ERROR "${target} links ${link}. The engine never depends on an island, and islands never depend on each other.")
+        message(FATAL_ERROR "${target} uses ${link}. Nothing uses an island.")
+      endif()
+      if(target STREQUAL "archipelago_engine" AND link MATCHES "^archipelago_kit_")
+        message(FATAL_ERROR "The engine uses ${link}. The engine never uses a kit.")
       endif()
     endforeach()
   endforeach()
@@ -180,6 +216,7 @@ function(archipelago_check_dependencies)
   # Source files may only include through include paths, never by climbing out of their folder.
   file(GLOB_RECURSE sources
     "${CMAKE_SOURCE_DIR}/engine/*.hpp" "${CMAKE_SOURCE_DIR}/engine/*.cpp"
+    "${CMAKE_SOURCE_DIR}/kits/*.hpp" "${CMAKE_SOURCE_DIR}/kits/*.cpp"
     "${CMAKE_SOURCE_DIR}/islands/*.hpp" "${CMAKE_SOURCE_DIR}/islands/*.cpp"
     "${CMAKE_SOURCE_DIR}/client/*.hpp" "${CMAKE_SOURCE_DIR}/client/*.cpp")
   foreach(source IN LISTS sources)

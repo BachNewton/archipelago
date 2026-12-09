@@ -37,6 +37,9 @@ makes is in a form Claude can write and the owner can judge by seeing it.
 - **Island**: one game, demo or tool in the app, in `islands/<slug>/`. The three kinds
   work the same; the kind only says the owner's intent, and an island can change kind.
   "Project" is avoided: it would also mean this whole repo.
+- **Kit**: a ready-made building block some islands want, in `kits/<name>/`, such as a camera
+  that circles a point. A kit is one good way of doing something that an island could equally do
+  its own way; what any island needs to run, or what can't be done outside it, is the engine.
 - **Launcher**: the home screen, listing the build's islands.
 - **Build**: the engine plus a chosen set of islands, under its own name and icon,
   defined by a file in `builds/`. *The Archipelago* is the build with every island; a
@@ -122,9 +125,11 @@ stays out of git: it's stored on Cloudflare, and an island downloads its own the
 it's opened. Git keeps every version of a file forever and every clone carries them all,
 which costs nothing for code but adds a big file's whole size each time it changes.
 
-Layout: `engine/` (shared code), `islands/<slug>/`, `client/` (the app: launcher and
-updating), `server/` (the Cloudflare Worker), `builds/`, `tools/` (development tooling), `docs/`. Islands use only the
-engine; the engine never uses an island; islands never use each other. CMake enforces it.
+Layout: `engine/` (shared code), `kits/<name>/`, `islands/<slug>/`, `client/` (the app: launcher
+and updating), `server/` (the Cloudflare Worker), `builds/`, `tools/` (development tooling),
+`docs/`. Kits use the engine and each other; islands use the engine and the kits they choose; the
+engine never uses a kit or an island, nothing uses an island, and islands never use each other.
+CMake enforces it.
 
 ## Development
 

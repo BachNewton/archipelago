@@ -2,6 +2,7 @@
 // more boxes to drop on demand.
 
 #include <archipelago/engine/island.hpp>
+#include <archipelago/kits/orbit_camera.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -55,28 +56,12 @@ struct Box {
 class Sandbox final : public Island {
  public:
   void start(IslandContext& context) override {
+    camera_.start(context, {.yaw = 0.55f, .pitch = 0.32f, .distance = 20.0f});
     Tuning& tuning = context.tuning();
-    tuning.bind("camera.turn_speed", turnSpeed_);
-    tuning.bind("camera.stick_turn_speed", stickTurnSpeed_);
-    tuning.bind("camera.mouse_turn", mouseTurn_);
-    tuning.bind("camera.zoom_speed", zoomSpeed_);
     tuning.bind("world.floor_color", floorColor_);
     tuning.bind("world.thrown_color", thrownColor_);
 
     Input& input = context.input();
-    // Looking right or up turns the view that way: from the mouse (while the right button is
-    // held), WASD or the arrow keys, or either stick. Each has its own speed in tuning, so the
-    // actions are bound at a rate of 1 and scaled in update().
-    lookMouse_ = input.addAxis2D("look_mouse", {MouseMotion{1.0f, MouseButton::Right}});
-    lookKeys_ = input.addAxis2D("look_keys", {KeyQuad{Key::W, Key::S, Key::A, Key::D, 1.0f},
-                                              KeyQuad{Key::Up, Key::Down, Key::Left, Key::Right, 1.0f}});
-    lookStick_ = input.addAxis2D("look_stick", {Stick{ControllerStick::Right, 1.0f}, Stick{ControllerStick::Left, 1.0f}});
-    // Positive zooms out.
-    zoom_ = input.addAxis("zoom", {
-                                      MouseWheel{-0.1f},
-                                      KeyPair{Key::E, Key::Q, 1.0f},
-                                      TriggerPair{ControllerTrigger::Right, ControllerTrigger::Left, 1.0f},
-                                  });
     drop_ = input.addButton("drop_box", {Key::Space, MouseButton::Left, ControllerButton::South});
     reset_ = input.addButton("reset", {Key::R, ControllerButton::North});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
@@ -103,20 +88,12 @@ class Sandbox final : public Island {
     if (input.pressed(drop_) || std::exchange(dropRequested_, false)) dropBox(context.physics());
     context.physics().setGravity({0.0f, -gravity_, 0.0f});
 
-    // The mouse reports pixels moved; keys and sticks report how long they've been held, this frame.
     (void)seconds;
-    glm::vec2 turn = input.value(lookMouse_) * mouseTurn_ + input.value(lookKeys_) * turnSpeed_ +
-                     input.value(lookStick_) * stickTurnSpeed_;
-    // The camera circles the target, so looking right moves it left and looking up moves it down.
-    yaw_ -= turn.x;
-    pitch_ = std::clamp(pitch_ - turn.y, 0.05f, 1.45f);
-    distance_ = std::clamp(distance_ + input.value(zoom_) * zoomSpeed_, 5.0f, 70.0f);
+    camera_.update(context);
   }
 
   void draw(IslandContext& context, render::Scene& scene) override {
-    scene.camera.target = kTarget;
-    scene.camera.position = kTarget + distance_ * glm::vec3(std::sin(yaw_) * std::cos(pitch_), std::sin(pitch_),
-                                                             std::cos(yaw_) * std::cos(pitch_));
+    camera_.place(scene.camera, kTarget);
     scene.boxes.reserve(boxes_.size());
     for (const Box& box : boxes_) {
       physics::Pose pose = context.physics().pose(box.body);
@@ -173,19 +150,11 @@ class Sandbox final : public Island {
   }
 
   // Tuning: defaults, until tuning.toml says otherwise.
-  float turnSpeed_ = 1.8f;
-  float stickTurnSpeed_ = 2.4f;
-  float mouseTurn_ = 0.005f;
-  float zoomSpeed_ = 14.0f;
   glm::vec3 floorColor_{0.42f, 0.42f, 0.40f};
   glm::vec3 thrownColor_{0.85f, 0.08f, 0.06f};
 
   ButtonAction drop_{}, reset_{}, quit_{};
-  AxisAction zoom_{};
-  Axis2DAction lookMouse_{}, lookKeys_{}, lookStick_{};
-  float yaw_ = 0.55f;
-  float pitch_ = 0.32f;
-  float distance_ = 20.0f;
+  kits::OrbitCamera camera_;
   float gravity_ = 9.81f;
   bool dropRequested_ = false;
   bool rebuildRequested_ = false;

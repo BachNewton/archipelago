@@ -1,31 +1,12 @@
 // Draws lit shapes: a sun, a sky-and-ground ambient light, point lights, a checker pattern on
-// checkered surfaces, bumps and mottling on rock, and distance haze that fades into the sky.
+// checkered surfaces, bumps and mottling on rock, and distance haze that fades into the sky. With
+// an atmosphere, the light is real light: the sun and moon through the air, the sky's light, and
+// the air's haze between a shape and the camera.
 // Glowing surfaces show their color unlit. A material's pictures color the surface, tilt it with a
 // normal map, set how brightly it reflects the sun, and cut parts of it away.
 
-// What every shader drawing the scene knows about the frame; the renderer's FrameData matches it.
-struct Light {
-    float4 positionRadius;  // xyz: where; w: how far it reaches
-    float4 color;           // rgb, linear, times its brightness
-};
-struct Frame {
-    // The view-projection matrix and its inverse, as four columns each.
-    float4 viewProjection[4];
-    float4 inverseViewProjection[4];
-    float4 sunDirection;    // xyz: toward the sun
-    float4 sunColor;        // rgb, linear
-    float4 ambientAbove;    // rgb, linear
-    float4 ambientBelow;    // rgb, linear
-    float4 cameraPosition;  // xyz; w: where haze starts
-    float4 skyColor;        // rgb, linear; w: the haze's range, 0 for none
-    float4 lightCount;      // x
-    Light lights[8];
-    // From world space to the shadow map's, as four columns.
-    float4 shadowMatrix[4];
-    // x: 1 when there are shadows; y: a shadow map texel's width, as a share of the map; z: how far
-    // to step off a surface before looking it up, in meters, so it doesn't shadow itself
-    float4 shadowSettings;
-};
+#include "frame.slang"
+#include "air.slang"
 
 [[vk::binding(0, 0)]]
 ConstantBuffer<Frame> frame;
@@ -38,6 +19,12 @@ Sampler3D rockNoise;
 // Every posed model's bone matrices, as four columns each, from its instance's pose onward.
 [[vk::binding(3, 0)]]
 StructuredBuffer<float4> poses;
+
+// With an atmosphere: the sky from the camera, and the light the GPU worked out for the frame.
+[[vk::binding(5, 0)]]
+Sampler2D skyView;
+[[vk::binding(6, 0)]]
+StructuredBuffer<Lighting> lighting;
 
 // The material's pictures. Those it leaves out are one texel: white, a flat normal and full shine.
 [[vk::binding(0, 1)]]
@@ -237,6 +224,48 @@ void rock(VertexOutput input, inout float3 normal, inout float3 base) {
     base *= (1.0 + patches * 0.45) * saturate(0.75 + height * 0.6);
 }
 
+// A light from far away on a surface: how squarely it meets it, where a bump can't catch it on a
+// face turned away.
+float facingLight(float3 normal, float3 surface, float3 toward) {
+    return saturate(dot(normal, toward)) * saturate(dot(surface, toward) * 8.0);
+}
+
+// A surface's light with an atmosphere, as it arrives at the camera, exposed for the frame: the sun
+// and the moon (one of them casting shadows), the sky above and the ground below, point lights in
+// lux, and between the surface and the camera, the air dimming it and adding its own glow.
+float3 throughAir(VertexOutput input, float3 normal, float3 surface, float3 base, float3 shineColor, float3 toCamera, float distance) {
+    Lighting light = lighting[0];
+    float3 toSun = normalize(frame.sunDirection.xyz);
+    float3 toMoon = normalize(frame.moonDirection.xyz);
+    float shadow = sunlight(input.worldPosition, surface);
+    bool moonShadows = frame.skySettings.y > 0.5;
+    float3 sun = light.sun.rgb * (moonShadows ? 1.0 : shadow);
+    float3 moon = light.moon.rgb * (moonShadows ? shadow : 1.0);
+    float3 irradiance = lerp(light.skyBelow.rgb, light.skyAbove.rgb, 0.5 + 0.5 * normal.y);
+    irradiance += sun * facingLight(normal, surface, toSun) + moon * facingLight(normal, surface, toMoon);
+    uint lightCount = uint(frame.lightCount.x);
+    for (uint i = 0; i < lightCount; ++i) {
+        float3 toLight = frame.lights[i].positionRadius.xyz - input.worldPosition;
+        float reach = length(toLight);
+        float fade = saturate(1.0 - reach / frame.lights[i].positionRadius.w);
+        irradiance += frame.lights[i].color.rgb * fade * fade * saturate(dot(normal, toLight / max(reach, 1e-4)));
+    }
+    float3 color = base * irradiance / kPi;
+    // The sun's highlight, normalized so a tighter one is brighter as well as smaller.
+    float3 view = toCamera / max(distance, 1e-4);
+    float power = material.shine.w * 4.0;
+    float3 halfway = normalize(toSun + view);
+    color += sun * shineColor * (power + 8.0) / (8.0 * kPi) * pow(saturate(dot(normal, halfway)), power) * facingLight(normal, surface, toSun);
+
+    // The air between: light lost on the way, and the air's own glow, which along a sight line
+    // tends toward the sky's color beyond it.
+    Medium air = mediumAt(max(frame.cameraPosition.y, 0.0) * 0.001);
+    float3 through = exp(-air.extinction * distance * 0.001);
+    float3 glow = skyView.SampleLevel(skyViewUv(-view), 0.0).rgb;
+    color = color * through + glow * (1.0 - through);
+    return min(color * light.exposure.x, 60000.0);
+}
+
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     float3 sky = frame.skyColor.rgb;
@@ -253,7 +282,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     // clean edge about a pixel wide.
     float coverage = material.settings.x > 0.5 ? (picture.a - 0.5) / max(fwidth(picture.a), 1e-4) + 0.5 : 1.0;
 
-    if (input.color.a > 1.5 && input.color.a < 2.5) return float4(lerp(input.color.rgb * picture.rgb, sky, haze), coverage);
+    if (input.color.a > 1.5 && input.color.a < 2.5) {
+        if (hasAtmosphere(frame)) return float4(min(input.color.rgb * picture.rgb * lighting[0].exposure.x, 60000.0), coverage);
+        return float4(lerp(input.color.rgb * picture.rgb, sky, haze), coverage);
+    }
 
     float3 base = input.color.rgb * picture.rgb;
     if (input.color.a > 2.5) rock(input, normal, base);
@@ -262,6 +294,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         float checker = abs(cell.x + cell.y) % 2.0;
         base *= lerp(0.88, 1.0, checker);
     }
+
+    if (hasAtmosphere(frame)) return float4(throughAir(input, normal, surface, base, shineColor, toCamera, distance), coverage);
 
     float3 light = lerp(frame.ambientBelow.rgb, frame.ambientAbove.rgb, 0.5 + 0.5 * normal.y);
     // A bump can't catch the sun on a face turned away from it.
