@@ -31,7 +31,7 @@ ModelFile loadModel(const std::filesystem::path& path);
 // Reads an animation from an FBX file for `skeleton`, matching bones by name: a Mixamo animation
 // downloaded without the skin, for instance. Bones keep the skeleton's lengths and take only their
 // turning from the file, except the root, which also takes its movement, less the ground it covers
-// (see Clip::travel). Bones the file doesn't move stay at rest. Throws std::runtime_error, naming
+// and the turning about the vertical (see Clip::travel and Clip::turn). Bones the file doesn't move stay at rest. Throws std::runtime_error, naming
 // the file, if it can't read it or it holds no animation.
 animation::Clip loadClip(const std::filesystem::path& path, const animation::Skeleton& skeleton);
 

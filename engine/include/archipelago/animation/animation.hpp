@@ -36,14 +36,16 @@ struct Skeleton {
 using Pose = std::vector<Transform>;
 
 // An animation for one skeleton: a pose for each of its frames, looping from the last back to the
-// first. The ground the root covers is taken out of it and kept as `travel`, so the clip plays in
-// place and whoever plays it moves the model by that much, keeping its feet and the ground in step.
+// first. The ground the root covers is taken out of it and kept as `travel`, and so is how far it
+// turns about the vertical, as `turn`: the clip plays in place, facing one way, and whoever plays
+// it moves and turns the model by that much, keeping its feet and the ground in step.
 struct Clip {
   std::string name;
   float framesPerSecond = 30.0f;
   float duration = 0.0f;   // seconds; the last frame is at this time and matches the first
   std::vector<Pose> frames;
   glm::vec3 travel{0.0f};  // meters a second the root covers along the ground, in the model's space
+  float turn = 0.0f;       // radians a second the root turns about the vertical, toward +x from +z
 
   // The pose at `time` seconds in, looping, blended between the frames either side.
   Pose sample(float time) const;

@@ -372,11 +372,23 @@ ModelFile loadModel(const fs::path& path) {
 
 animation::Clip loadClip(const fs::path& path, const animation::Skeleton& skeleton) {
   Scene scene = loadScene(path);
+  // The file's animation is the take with the most keyframes: Mixamo's files downloaded with the
+  // skin also hold an empty take that's longer.
   const ufbx_anim_stack* stack = nullptr;
+  std::size_t mostKeys = 0;
   for (const ufbx_anim_stack* candidate : scene->anim_stacks) {
-    if (!stack || candidate->time_end - candidate->time_begin > stack->time_end - stack->time_begin) stack = candidate;
+    std::size_t keys = 0;
+    for (const ufbx_anim_layer* layer : candidate->layers) {
+      for (const ufbx_anim_value* value : layer->anim_values) {
+        for (const ufbx_anim_curve* curve : value->curves) keys += curve ? curve->keyframes.count : 0;
+      }
+    }
+    if (!stack || keys > mostKeys) {
+      stack = candidate;
+      mostKeys = keys;
+    }
   }
-  if (!stack || stack->time_end <= stack->time_begin) throw std::runtime_error(path.string() + " holds no animation");
+  if (!stack || mostKeys == 0 || stack->time_end <= stack->time_begin) throw std::runtime_error(path.string() + " holds no animation");
 
   animation::Clip clip;
   clip.name = path.stem().string();
@@ -413,6 +425,21 @@ animation::Clip loadClip(const fs::path& path, const animation::Skeleton& skelet
     for (std::size_t f = 0; f < frameCount; ++f) {
       float time = static_cast<float>(f) / clip.framesPerSecond;
       clip.frames[f][root].translation -= toParent * (clip.travel * time);
+    }
+
+    // Likewise its turning about the vertical, in the model's space: the part of the change from
+    // the first frame to the last that's a turn about y.
+    glm::quat aboveTurn = glm::quat_cast(above);
+    glm::quat first = aboveTurn * clip.frames.front()[root].rotation;
+    glm::quat last = aboveTurn * clip.frames.back()[root].rotation;
+    glm::quat change = last * glm::inverse(first);
+    float turned = std::remainder(2.0f * std::atan2(change.y, change.w), 2.0f * glm::pi<float>());
+    clip.turn = turned / clip.duration;
+    for (std::size_t f = 0; f < frameCount; ++f) {
+      float time = static_cast<float>(f) / clip.framesPerSecond;
+      glm::quat undo = glm::angleAxis(-clip.turn * time, glm::vec3(0.0f, 1.0f, 0.0f));
+      glm::quat& rotation = clip.frames[f][root].rotation;
+      rotation = glm::inverse(aboveTurn) * undo * aboveTurn * rotation;
     }
   }
   return clip;

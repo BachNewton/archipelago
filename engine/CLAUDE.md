@@ -26,8 +26,9 @@ An island is an `Island` (a 3D world); an `App` is interface only, like the laun
 - Animation (`animation/`): a model's skeleton bends its meshes on the GPU, from per-vertex bone
   weights and each frame's bone matrices. `assets::loadClip` reads an animation for a skeleton by
   bone name, taking only turning from the file (bones keep the model's own lengths, so a clip made
-  for another character still fits) and the root's movement less the ground it covers, which the
-  clip keeps as `travel` for the island to move the model by.
+  for another character still fits) and the root's movement less the ground it covers and its
+  turning about the vertical, which the clip keeps as `travel` and `turn` for the island to move
+  and turn the model by.
 - `assets::loadModel` reads a model file into meshes and materials. A material is up to three
   pictures (color, normal map, shine) as FBX's Phong shading has them; normal maps need no
   tangents, which the shader works out per pixel, and their green points toward the picture's

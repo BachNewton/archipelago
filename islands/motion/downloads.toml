@@ -7,6 +7,16 @@ sha256 = "ab2a74ca4f0be8c7a0a57eb49b5f3e66160dca77292c291ce0a59eda11b259b1"
 size = 32207120
 
 [[file]]
+path = "animations/falling idle.fbx"
+sha256 = "2d561b299881e67bdcdabcab89a6ee8802317a086c68a4a40106f305219ff478"
+size = 396592
+
+[[file]]
+path = "animations/falling to landing.fbx"
+sha256 = "8863ec04a401569f79b7ae17ea0dee9f39c601bc0bda9e7eec318e2b9cbe5389"
+size = 432736
+
+[[file]]
 path = "animations/idle.fbx"
 sha256 = "285e178149c1fa056ca0bf1ecf92538ce0bb3eef5931dedf854d798e78bc2910"
 size = 832225
@@ -15,6 +25,11 @@ size = 832225
 path = "animations/jump.fbx"
 sha256 = "a1436e748e0a9ae5047388614807bb20137486dd35778001352f67a519e632e1"
 size = 599217
+
+[[file]]
+path = "animations/jumping up.fbx"
+sha256 = "401678d506d0dda1a7f88a56324068dd247ec2081949562c75a8ba319f6946f7"
+size = 396592
 
 [[file]]
 path = "animations/left strafe walking.fbx"
@@ -47,9 +62,19 @@ sha256 = "74947f8fe6272db9cf1d5e49e319dba6c1722a317573a1ebfd21127baa0bb094"
 size = 458593
 
 [[file]]
+path = "animations/running backward.fbx"
+sha256 = "a5cbbad8e4d9d8413ff0e528d355a672226d47918f1558bef2f159625d12ffde"
+size = 394864
+
+[[file]]
 path = "animations/standard run.fbx"
 sha256 = "e0c3d9a77a425557df9431354d650b909b16011d6b9b5195b2b65ca9bb632265"
 size = 440769
+
+[[file]]
+path = "animations/walking backward.fbx"
+sha256 = "419aca7e37ddbf67e7c8fedcfcdd5f21a8d1c25d008b5aa3ce5307b7f5f48c46"
+size = 464848
 
 [[file]]
 path = "animations/walking.fbx"
