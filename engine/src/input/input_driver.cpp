@@ -11,7 +11,6 @@
 namespace archipelago::input {
 namespace {
 
-constexpr float kStickDeadZone = 0.15f;
 constexpr float kAxisMax = 32767.0f;
 constexpr Sint16 kControllerActivity = 16000;  // axis movement that counts as using the controller
 
@@ -29,6 +28,8 @@ int toSdl(MouseButton button) {
     case MouseButton::Left: return SDL_BUTTON_LEFT;
     case MouseButton::Middle: return SDL_BUTTON_MIDDLE;
     case MouseButton::Right: return SDL_BUTTON_RIGHT;
+    case MouseButton::Back: return SDL_BUTTON_X1;
+    case MouseButton::Forward: return SDL_BUTTON_X2;
   }
   return SDL_BUTTON_LEFT;
 }
@@ -49,8 +50,74 @@ SDL_GamepadButton toSdl(ControllerButton button) {
     case ControllerButton::DpadDown: return SDL_GAMEPAD_BUTTON_DPAD_DOWN;
     case ControllerButton::DpadLeft: return SDL_GAMEPAD_BUTTON_DPAD_LEFT;
     case ControllerButton::DpadRight: return SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+    case ControllerButton::Guide: return SDL_GAMEPAD_BUTTON_GUIDE;
+    case ControllerButton::Misc: return SDL_GAMEPAD_BUTTON_MISC1;
+    case ControllerButton::Touchpad: return SDL_GAMEPAD_BUTTON_TOUCHPAD;
   }
   return SDL_GAMEPAD_BUTTON_INVALID;
+}
+
+constexpr ControllerButton kControllerButtons[] = {
+    ControllerButton::South,          ControllerButton::East,           ControllerButton::West,         ControllerButton::North,
+    ControllerButton::Back,           ControllerButton::Start,          ControllerButton::LeftStickPress, ControllerButton::RightStickPress,
+    ControllerButton::LeftShoulder,   ControllerButton::RightShoulder,  ControllerButton::DpadUp,       ControllerButton::DpadDown,
+    ControllerButton::DpadLeft,       ControllerButton::DpadRight,      ControllerButton::Guide,        ControllerButton::Misc,
+    ControllerButton::Touchpad,
+};
+
+constexpr MouseButton kMouseButtons[] = {MouseButton::Left, MouseButton::Middle, MouseButton::Right, MouseButton::Back,
+                                         MouseButton::Forward};
+
+std::string typeName(SDL_GamepadType type) {
+  switch (type) {
+    case SDL_GAMEPAD_TYPE_XBOX360: return "Xbox 360";
+    case SDL_GAMEPAD_TYPE_XBOXONE: return "Xbox One";
+    case SDL_GAMEPAD_TYPE_PS3: return "PlayStation 3";
+    case SDL_GAMEPAD_TYPE_PS4: return "PlayStation 4";
+    case SDL_GAMEPAD_TYPE_PS5: return "PlayStation 5";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: return "Switch Pro";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: return "Left Joy-Con";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: return "Right Joy-Con";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return "Joy-Con pair";
+    default: return "Other";
+  }
+}
+
+std::string labelName(SDL_GamepadButtonLabel label) {
+  switch (label) {
+    case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+    case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+    case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+    case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+    case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "Cross";
+    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "Circle";
+    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "Square";
+    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "Triangle";
+    default: return "";
+  }
+}
+
+// -1 to 1; SDL's axes reach one step further negative than positive.
+float axis(SDL_Gamepad* gamepad, SDL_GamepadAxis axis) { return std::max(-1.0f, SDL_GetGamepadAxis(gamepad, axis) / kAxisMax); }
+
+Controller describe(SDL_Gamepad* gamepad) {
+  Controller controller;
+  controller.id = SDL_GetGamepadID(gamepad);
+  const char* name = SDL_GetGamepadName(gamepad);
+  controller.name = name ? name : "Controller";
+  controller.type = typeName(SDL_GetGamepadType(gamepad));
+  SDL_GamepadButton faces[] = {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH};
+  for (int i = 0; i < 4; ++i) controller.faceLabels[i] = labelName(SDL_GetGamepadButtonLabel(gamepad, faces[i]));
+  controller.canRumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(gamepad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+  for (ControllerButton button : kControllerButtons) {
+    if (SDL_GetGamepadButton(gamepad, toSdl(button))) controller.held.push_back(button);
+  }
+  // SDL's y axis points down; y here points up.
+  controller.leftStick = {axis(gamepad, SDL_GAMEPAD_AXIS_LEFTX), -axis(gamepad, SDL_GAMEPAD_AXIS_LEFTY)};
+  controller.rightStick = {axis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX), -axis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY)};
+  controller.leftTrigger = std::max(0.0f, axis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+  controller.rightTrigger = std::max(0.0f, axis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+  return controller;
 }
 
 SDL_GamepadAxis toSdl(ControllerTrigger trigger) {
@@ -86,6 +153,9 @@ void InputDriver::handle(const SDL_Event& event) {
       }
       break;
     case SDL_EVENT_KEY_DOWN:
+      if (!event.key.repeat) keysPressed_.push_back(static_cast<Key>(event.key.scancode));
+      lastDevice_ = Device::KeyboardMouse;
+      break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
       lastDevice_ = Device::KeyboardMouse;
       break;
@@ -95,6 +165,7 @@ void InputDriver::handle(const SDL_Event& event) {
       break;
     case SDL_EVENT_MOUSE_WHEEL:
       wheel_ += event.wheel.y;
+      wheelAcross_ += event.wheel.x;
       lastDevice_ = Device::KeyboardMouse;
       break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -147,6 +218,30 @@ void InputDriver::resolve(Input& input, float seconds) {
   }
   auto key = [&](Key k) { return keys[toSdl(k)] ? 1.0f : 0.0f; };
   auto mouseButton = [&](MouseButton b) { return (mouse & SDL_BUTTON_MASK(toSdl(b))) != 0; };
+
+  Devices& devices = state.devices;
+  devices.keysHeld.clear();
+  int keyCount = 0;
+  SDL_GetKeyboardState(&keyCount);
+  for (int code = 0; code < keyCount; ++code) {
+    if (keys[code]) devices.keysHeld.push_back(static_cast<Key>(code));
+  }
+  devices.keysPressed = keysPressed_;
+  devices.mouseHeld.clear();
+  for (MouseButton b : kMouseButtons) {
+    if (mouseButton(b)) devices.mouseHeld.push_back(b);
+  }
+  devices.mouseMotion = glm::vec2(mouseMotion_.x, -mouseMotion_.y);
+  devices.wheel = glm::vec2(wheelAcross_, wheel_);
+  devices.controllers.clear();
+  for (SDL_Gamepad* gamepad : gamepads_) devices.controllers.push_back(describe(gamepad));
+  for (const Input::State::Rumble& rumble : state.rumbles) {
+    if (SDL_Gamepad* gamepad = SDL_GetGamepadFromID(rumble.controller)) {
+      auto strength = [](float share) { return static_cast<Uint16>(std::clamp(share, 0.0f, 1.0f) * 65535.0f); };
+      SDL_RumbleGamepad(gamepad, strength(rumble.low), strength(rumble.high), static_cast<Uint32>(std::max(0.0f, rumble.seconds) * 1000.0f));
+    }
+  }
+  state.rumbles.clear();
   auto button = [&](ControllerButton b) { return controllerButton(b) ? 1.0f : 0.0f; };
 
   for (ButtonActionState& action : state.buttons) {
@@ -207,6 +302,8 @@ void InputDriver::idle(Input& input) {
   Input::State& state = *input.state_;
   state.lastDevice = lastDevice_;
   state.pointer.reset();
+  state.devices = {};
+  state.rumbles.clear();
   for (ButtonActionState& action : state.buttons) {
     action.held = action.pressed = false;
     action.blocked = true;
@@ -230,6 +327,8 @@ void InputDriver::endFrame() {
   wantRelativeMouse_ = false;
   mouseMotion_ = glm::vec2(0.0f);
   wheel_ = 0.0f;
+  wheelAcross_ = 0.0f;
+  keysPressed_.clear();
 }
 
 }  // namespace archipelago::input

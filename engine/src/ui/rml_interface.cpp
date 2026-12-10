@@ -1,5 +1,7 @@
 #include "ui/rml_interface.hpp"
 
+#include <archipelago/core/log.hpp>
+
 #include "ui/rml_text.hpp"
 #include "ui/ui.hpp"
 
@@ -78,6 +80,13 @@ class RmlDocument final : public Document, public Rml::EventListener {
     if (Rml::Element* element = document_->GetElementById(std::string(id))) {
       element->ScrollIntoView(Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
                                                          Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest));
+    }
+  }
+
+  void setStyle(std::string_view id, std::string_view property, std::string_view value) override {
+    Rml::Element* element = document_->GetElementById(std::string(id));
+    if (element && !element->SetProperty(std::string(property), std::string(value))) {
+      log::warn("Couldn't set {} to \"{}\" on #{}", property, value, id);
     }
   }
 

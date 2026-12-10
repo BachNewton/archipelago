@@ -36,8 +36,10 @@ class InputDriver {
 
   SDL_Window* window_;
   std::vector<SDL_Gamepad*> gamepads_;
-  glm::vec2 mouseMotion_{0.0f};
+  glm::vec2 mouseMotion_{0.0f};  // y up, as actions have it
   float wheel_ = 0.0f;
+  float wheelAcross_ = 0.0f;
+  std::vector<Key> keysPressed_;
   Device lastDevice_ = Device::KeyboardMouse;
   bool relativeMouse_ = false;
   bool wantRelativeMouse_ = false;

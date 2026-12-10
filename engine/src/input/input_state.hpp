@@ -35,6 +35,13 @@ struct Input::State {
   std::vector<Axis2DActionState> axes2D;
   Device lastDevice = Device::KeyboardMouse;
   std::optional<glm::vec2> pointer;
+  Devices devices;
+  // Asked for since the last frame was resolved.
+  struct Rumble {
+    std::uint32_t controller;
+    float low, high, seconds;
+  };
+  std::vector<Rumble> rumbles;
 };
 
 }  // namespace archipelago::input

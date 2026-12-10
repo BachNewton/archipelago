@@ -1,0 +1,24 @@
+# Everything in use at once, for checking the tester's look: keys held and a few pressed before,
+# a mouse button, the wheel, the cursor, and a pretend controller with buttons, sticks and triggers.
+#   archipelago --island input --headless --frames 60 --script islands/input/scripts/busy.txt --size 1600x900 --out busy.png
+0.00  key Q press
+0.05  key Q release
+0.10  key 4 press
+0.15  key 4 release
+0.20  key Space press
+0.25  key Space release
+0.30  key LeftShift press
+0.35  key W press
+0.40  key D press
+0.40  key KeypadEnter press
+0.00  pointer 0.62 0.35
+0.50  mouse Left press
+0.95  wheel 0 1
+0.00  controller connect
+0.50  button South press
+0.50  button RightShoulder press
+0.50  button DpadLeft press
+0.50  stick Left 0.62 0.48
+0.50  stick Right 0.05 -0.08
+0.50  trigger Left 0.35
+0.50  trigger Right 0.9

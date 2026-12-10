@@ -18,16 +18,19 @@ struct EngineSettings {
   bool restartRequested = false;
 };
 
-// The engine's section of the debug menu, followed by the start of the island's.
-inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, const std::string& projectName) {
+// The engine's section of the debug menu, followed by the start of the island's. An island
+// without a world has no anti-aliasing, shadows or physics to show or change.
+inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, const std::string& projectName, bool hasWorld) {
   debug.section("Engine");
   debug.toggle("Stats overlay", settings.showStats);
   debug.toggle("Limit frame rate to display", settings.limitToDisplay);
-  debug.toggle("Anti-aliasing (4x MSAA)", settings.antiAliasing);
-  debug.toggle("Show the shadow area", settings.showShadowArea);
-  debug.toggle("Pause physics", settings.pausePhysics);
-  debug.button("Step physics once", [&settings] { settings.stepRequested = true; });
-  debug.slider("Physics speed", settings.physicsSpeed, 0.1f, 2.0f, 0.1f);
+  if (hasWorld) {
+    debug.toggle("Anti-aliasing (4x MSAA)", settings.antiAliasing);
+    debug.toggle("Show the shadow area", settings.showShadowArea);
+    debug.toggle("Pause physics", settings.pausePhysics);
+    debug.button("Step physics once", [&settings] { settings.stepRequested = true; });
+    debug.slider("Physics speed", settings.physicsSpeed, 0.1f, 2.0f, 0.1f);
+  }
 #if defined(ARCHIPELAGO_DEV)
   debug.button("Restart with the latest code (F5)", [&settings] { settings.restartRequested = true; });
 #endif

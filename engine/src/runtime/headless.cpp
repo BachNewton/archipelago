@@ -80,7 +80,9 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
 
   constexpr VkFormat kFormat = VK_FORMAT_R8G8B8A8_SRGB;
   VkExtent2D size{static_cast<std::uint32_t>(options.width), static_cast<std::uint32_t>(options.height)};
-  render::Renderer renderer(gpu, kFormat, size);
+  std::unique_ptr<Island> island = entry.create();
+  render::Renderer renderer(gpu, kFormat, size,
+                            island->hasWorld() ? render::Renderer::Mode::Scene : render::Renderer::Mode::InterfaceOnly);
   ui::Ui ui(gpu, kFormat);
   ui.resize(size, 1.0f);
 
@@ -107,8 +109,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     }
   }
   IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning, cargo, false);
-  addEngineOptions(debug, settings, std::string(entry.info.name));
-  std::unique_ptr<Island> island = entry.create();
+  addEngineOptions(debug, settings, std::string(entry.info.name), island->hasWorld());
   island->start(context);
   settings.antiAliasing = options.graphics.antiAliasing && island->antiAliasing();
   renderer.setAntiAliasing(settings.antiAliasing);

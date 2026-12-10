@@ -6,5 +6,5 @@
   "windowIcon": "archipelago.png",
   "updates": "https://github.com/BachNewton/archipelago",
   "cargo": "https://archipelago.shipwright-studios.workers.dev",
-  "islands": ["asteroid", "sandbox", "dominoes", "motion", "skerry", "skylab"]
+  "islands": ["asteroid", "sandbox", "dominoes", "motion", "skerry", "skylab", "input"]
 }

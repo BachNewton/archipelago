@@ -26,6 +26,8 @@ class Document {
   virtual void scroll(std::string_view id, float dp) = 0;
   // Scrolls whatever holds the element with this id just far enough to show it whole.
   virtual void scrollIntoView(std::string_view id) = 0;
+  // Sets one style property of the element with this id, as its style sheet would: ("left", "40%").
+  virtual void setStyle(std::string_view id, std::string_view property, std::string_view value) = 0;
   // The ids of the elements the mouse clicked or moved onto since the previous call: for each
   // event, the nearest element with an id, from the one under the mouse outwards.
   virtual std::vector<std::string> takeClicks() = 0;

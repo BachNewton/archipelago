@@ -1,7 +1,16 @@
 # Engine
 
 Islands and the client use only `include/archipelago/`; everything in `src/` is private.
-An island is an `Island` (a 3D world); an `App` is interface only, like the launcher.
+An island is an `Island`; an `App` is interface only, like the launcher.
+
+- An island has a 3D world unless it says it hasn't (`hasWorld()`), as a tool that's only an
+  interface does: then its renderer is interface-only, clearing to the scene's sky color with
+  nothing set up for 3D, and the debug menu leaves out the shadow and physics options. It keeps
+  everything else an island has: the debug menu, the stats overlay, tuning, downloads and F5.
+- Islands read input through actions. A tool that shows the devices themselves reads them raw
+  through `Input::devices()`: keys held and pressed, mouse buttons, motion and wheel, and each
+  controller's name, family, face button labels, buttons, raw sticks and triggers, and whether it
+  can rumble (`Input::rumble`). Input scripts can play the devices too, so headless runs show them.
 
 - Every island gets the same debug tools: the debug menu on ~ (both stick buttons on a
   controller), holding the engine's options and the island's own, one line each

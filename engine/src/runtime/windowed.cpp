@@ -109,8 +109,10 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
 
   int exitCode = 0;
   {
+    std::unique_ptr<Island> island = entry.create();
     render::Presenter presenter(gpu, surface, pixelSize(window.get()));
-    render::Renderer renderer(gpu, presenter.format(), presenter.extent().width > 0 ? presenter.extent() : VkExtent2D{1, 1});
+    render::Renderer renderer(gpu, presenter.format(), presenter.extent().width > 0 ? presenter.extent() : VkExtent2D{1, 1},
+                              island->hasWorld() ? render::Renderer::Mode::Scene : render::Renderer::Mode::InterfaceOnly);
     ui::Ui ui(gpu, presenter.format());
     // The machine's CPU and GPU use, sampled only while the overlay shows it.
     std::optional<stats::SystemMonitor> monitor;
@@ -191,8 +193,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
                                               [&](Cursor cursor) { cursors.set(cursor); }}},
                           world, debug, tuning, cargo);
 
-    addEngineOptions(debug, settings, std::string(entry.info.name));
-    std::unique_ptr<Island> island = entry.create();
+    addEngineOptions(debug, settings, std::string(entry.info.name), island->hasWorld());
     island->start(context);
     settings.antiAliasing = options.graphics.antiAliasing && island->antiAliasing();
     if (auto problem = applyTuning(tuning, readTuning(entry.files))) notices.error(*problem);

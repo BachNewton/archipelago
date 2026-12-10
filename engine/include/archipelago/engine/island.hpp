@@ -50,6 +50,11 @@ class Island {
   // Describe what to draw this frame.
   virtual void draw(IslandContext& context, render::Scene& scene) = 0;
 
+  // Whether the island has a 3D world. One that's only an interface, as a tool often is, says
+  // no: its documents show over the scene's sky color, the one part of the scene drawn, and
+  // nothing is set up for 3D.
+  virtual bool hasWorld() const { return true; }
+
   // How many times a second physics steps. Higher rates react sooner and keep fast collisions
   // stable; lower rates cost less. Drawing blends between steps, so motion is even at any rate.
   virtual float physicsStepsPerSecond() const { return 60.0f; }
