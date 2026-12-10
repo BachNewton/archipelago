@@ -11,7 +11,9 @@ chose to develop Skerry's sky, water and land each in a lab of its own (see `doc
 - The camera stands on the floor at eye height and only turns, as a person looks around at the
   sky: the owner's choice, since there is nothing here to circle.
 - The floor is a neutral grey, about as bright as weathered stone, so it shows the light's color
-  and brightness without adding its own.
+  and brightness without adding its own. It reaches the horizon, as rings out to 10,000 km with
+  the camera seeing that far: a floor that ended let a line of sky show beneath the horizon at
+  some angles, and this far out the air hides the floor in the same glow the sky shows there.
 - Time runs as in Skerry, with the sky clock's controls in the debug menu as in any island; since
   the sky is the whole point here, a slider on screen also sets it to any hour, and [ and ] (LB
   and RB) run it back and forward.

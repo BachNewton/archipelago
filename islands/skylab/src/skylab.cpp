@@ -1,5 +1,5 @@
-// A tool for the sky alone: a plain grey floor under the open sky, through a day and night off
-// Helsinki, seen standing on the floor and looking around, with the clock set by hand.
+// A demo of the sky alone: a plain grey floor to the horizon under the open sky, through a day and
+// night off Helsinki, seen standing on the floor and looking around, with the clock set by hand.
 
 #include <archipelago/engine/island.hpp>
 #include <archipelago/kits/look_camera.hpp>
@@ -9,6 +9,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <numbers>
 #include <string>
 
 namespace archipelago::skylab {
@@ -56,12 +57,35 @@ constexpr char kKeyboardHint[] =
 constexpr char kControllerHint[] =
     "LB and RB to run the clock back and forward · A to stop or start it · Either stick to look around · Back to leave";
 
-std::shared_ptr<const render::Mesh> square(float size) {
+// The floor, to the horizon: rings around where the camera stands, each 15% wider than the one
+// inside it, out to 10,000 km. Fine near the feet, where the light and shadows on it are seen
+// closely, and so far at its edge that the air there has hidden it entirely in the sky's own
+// glow: whatever sliver of sky shows past it is the color the floor fades into, so the two meet
+// with no line between them.
+std::shared_ptr<const render::Mesh> floorToHorizon() {
+  constexpr std::uint32_t kAround = 96;
+  constexpr float kFirst = 0.5f, kGrowth = 1.15f, kFarthest = 1.0e7f;
   auto mesh = std::make_shared<render::Mesh>();
-  float h = size * 0.5f;
   glm::vec3 up(0.0f, 1.0f, 0.0f);
-  mesh->vertices = {{{-h, 0.0f, -h}, up}, {{-h, 0.0f, h}, up}, {{h, 0.0f, h}, up}, {{h, 0.0f, -h}, up}};
-  mesh->indices = {0, 1, 2, 0, 2, 3};
+  mesh->vertices.push_back({{0.0f, 0.0f, 0.0f}, up});
+  std::uint32_t rings = 0;
+  for (float radius = kFirst; radius < kFarthest * kGrowth; radius *= kGrowth, ++rings) {
+    for (std::uint32_t i = 0; i < kAround; ++i) {
+      float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / kAround;
+      mesh->vertices.push_back({{radius * std::cos(angle), 0.0f, radius * std::sin(angle)}, up});
+    }
+  }
+  for (std::uint32_t i = 0; i < kAround; ++i) {
+    std::uint32_t next = (i + 1) % kAround;
+    mesh->indices.insert(mesh->indices.end(), {0, 1 + next, 1 + i});
+  }
+  for (std::uint32_t ring = 0; ring + 1 < rings; ++ring) {
+    std::uint32_t inner = 1 + ring * kAround, outer = inner + kAround;
+    for (std::uint32_t i = 0; i < kAround; ++i) {
+      std::uint32_t next = (i + 1) % kAround;
+      mesh->indices.insert(mesh->indices.end(), {inner + i, inner + next, outer + next, inner + i, outer + next, outer + i});
+    }
+  }
   return mesh;
 }
 
@@ -80,7 +104,7 @@ class SkyLab final : public Island {
     pause_ = input.addButton("clock_pause", {Key::Space, ControllerButton::South});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
     panel_ = &context.ui().load(kPanel);
-    floor_ = square(20000.0f);
+    floor_ = floorToHorizon();
   }
 
   void update(IslandContext& context, float seconds) override {
@@ -129,7 +153,7 @@ class SkyLab final : public Island {
   void draw(IslandContext& context, render::Scene& scene) override {
     (void)context;
     camera_.place(scene.camera, glm::vec3(0.0f, 1.6f, 0.0f));
-    scene.camera.farPlane = 8000.0f;
+    scene.camera.farPlane = 2.0e7f;  // past the floor's edge
     clock_.light(scene);
     scene.shadows = true;
     scene.models.push_back({floor_, glm::mat4(1.0f), floorColor_});

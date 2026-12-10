@@ -102,9 +102,11 @@ float3 atmosphereSky(float3 direction) {
 
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
+    // The point on the far plane behind this pixel, kept in homogeneous form: its w shrinks toward
+    // nothing as the far plane recedes, so the direction is found without dividing by it.
     float4 far = frame.inverseViewProjection[0] * input.screen.x + frame.inverseViewProjection[1] * input.screen.y
                + frame.inverseViewProjection[2] * 1.0 + frame.inverseViewProjection[3];
-    float3 direction = normalize(far.xyz / far.w - frame.cameraPosition.xyz);
+    float3 direction = normalize(far.xyz - frame.cameraPosition.xyz * far.w);
     if (hasAtmosphere(frame)) return float4(atmosphereSky(direction), 1.0);
     float3 color = frame.skyColor.rgb;
     if (stars.settings.x > 0.5) {

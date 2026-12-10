@@ -1073,7 +1073,9 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   glm::mat4 projection = glm::perspective(scene.camera.verticalFov, aspect, scene.camera.nearPlane, scene.camera.farPlane);
   projection[1][1] *= -1.0f;  // Vulkan's y axis points down
   glm::mat4 viewProjection = projection * view;
-  glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
+  // Inverted in double precision: with the far plane thousands of times farther than the near
+  // one, single precision can't hold the inverse.
+  glm::mat4 inverseViewProjection = glm::mat4(glm::inverse(glm::dmat4(viewProjection)));
   FrameData data{};
   for (int c = 0; c < 4; ++c) {
     data.viewProjection[c] = viewProjection[c];
