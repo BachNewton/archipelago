@@ -19,7 +19,7 @@
 // One wave: a Gerstner wave, whose crests sharpen as its points move in circles.
 struct Wave {
     float4 shape;   // xy: the way it travels, across the water; z: wavenumber, radians a meter; w: height, meters
-    float4 motion;  // x: radians a second; y: phase; z: how sharp its crests, 0 to 1; w: 1 if it moves the surface, 0 for ripples only shading it
+    float4 motion;  // x: radians a second; y: phase; z: how sharp its crests, 0 to 1; w: 1 if it moves the surface, 0 for a shorter wave only shading it
 };
 // The renderer's WaterData matches it.
 struct WaterData {

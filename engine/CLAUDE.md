@@ -58,7 +58,7 @@ An island is an `Island`; an `App` is interface only, like the launcher.
   from a model of the pupil and lens, drifting as the eye does), faint by day and strong in the
   dark.
 - Water (`Scene::water`): a level surface to the horizon, on rings of mesh that follow the
-  camera, finest near it, raised into Gerstner waves the wind sets; finer ripples only shade
+  camera, finest near it, raised into Gerstner waves the wind sets; shorter waves only shade
   it, and fade into roughness as they shrink below a pixel, so far water spreads glints wide
   rather than shimmering. It reflects the sky by Fresnel, glints the sun, and absorbs
   and scatters by color, blending over what was drawn beneath it with two outputs (dual-source

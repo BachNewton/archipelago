@@ -10,14 +10,15 @@ holding 30 FPS at the slowest frames, and sees how beautiful it can be on the eG
 
 Decided along the way:
 
-- **Graphics toggles.** One on/off line per feature in the debug menu, all on by default,
-  saved separately for each GPU; no presets and no guessing from the GPU. Off falls back to
-  the cheaper way or to nothing. It's a tool for debugging and finding the balance, not a
-  player's settings screen. The floor counts with the toggles saved for the iGPU.
+- **Graphics toggles.** One on/off line per feature in the debug menu, all on by default
+  unless an island sets its own, and the choices saved for each island on each GPU; no presets
+  and no guessing from the GPU. Off falls back to the cheaper way or to nothing. It's a tool for
+  debugging and finding the balance, not a player's settings screen. The floor counts with the
+  toggles saved for the iGPU.
 - **Art.** Found art comes from one source per island so it hangs together: for Skerry, Poly
   Haven (CC0, photo-scanned). Shapes made in code wear its textures.
 
-- **Labs.** Sky, clouds, land and water each get an island of their own, a Tool, to be got right
+- **Labs.** Sky, clouds, land and water each get an island of their own, a Demo, to be got right
   alone, then Skerry puts the approved pieces together: in one scene each kept getting in the way
   of judging the others. Each lab has its own reference photos and independent reviews.
 
@@ -35,19 +36,43 @@ Phases, each ending in something to see:
     the cracks, wildflowers. Its shapes and materials move out of Skerry into a rock kit for rock
     in general, its materials, coloring, cracks and boulders, which Skerry builds its shore from and
     Asteroid its asteroid. Poly Haven's plant models come as glTF, so glTF joins the engine here.
-13. **Water Lab.** Water against test shores side by side, since much of getting water right is
-    how it meets land: a gentle beach, gravel, a rock slab running in, a steep rock face, boulders
-    in the shallows. Waves from an FFT ocean spectrum, so they never repeat; the waterline running
-    up the shore and back as each wave arrives; foam where waves break and from the swash; color,
-    clarity and reflections.
+13. **Water Lab.** Water any island can use, from a backdrop in a game that needs the frame to
+    water as the subject, where beauty is worth the frame rate. The target is the Baltic near
+    Helsinki: brackish, with hardly any tide and no swell; short wind waves, often a confused sea
+    where waves cross from several directions; no surf, and whitecaps that spill over in strong
+    wind but never curl. Water color and clarity are settings, the Baltic's the default, so other
+    waters are a change of settings. As in Sky Lab, the clock and the wind are set by hand, the
+    wind from glassy calm with cat's paws up through gale and storm, which prove the crests,
+    foam, spray and spindrift. Breaking is shown by sharpened crests and white water, not built
+    as water curling over.
+    - **Test shores** along one coast, under the same light and wind: plain grey, untextured
+      shapes like Sky Lab's floor, since how land looks is Rock Lab's. A gentle slope, a rock
+      slab, a steep rock face, a shelf ending in a drop-off, and boulders in the shallows, with a
+      floor under the water. The question is the water where it meets land: the waterline, the
+      swash and its run-up, splashes and foam.
+    - **Nautical markers**: buoys, lateral and cardinal markers in their yellow, black, red and
+      green, standing fixed as taut lines hold them here. They test reflection, refraction at a
+      post, and water meeting an object.
+    - **Light**: reflections of the sky, the shore and the markers; the bottom seen through the
+      surface, bent by it, with caustics on it; glints and the sun path.
+    - **No visible repetition** from any height or distance. An FFT spectrum is a square patch
+      that tiles, so patches of unrelated sizes are layered, with large-scale variation over them
+      that patches can't make (gusts, cat's paws, stretches of stronger and weaker wind).
+    - **Level of detail**: full detail close up, not paid for far away, where the finest waves
+      become their average, roughness and wider glints.
+    - **Every feature a graphics toggle**, each one's cost counted. The aims: a set that looks
+      decent at 100 FPS on the iGPU, and everything on at 30 FPS or more on the eGPU. They guide
+      the choices rather than being bars to chase.
+    - The views to compare from are chosen once the owner has seen the lab.
+    - Not in it: going under the water, boats and wakes, floating things, and flowing water.
 14. **Skerry, together.** The approved sky, clouds, land and water in one place, with forest on
     the distant islands.
 15. **Graphics toggles.** As decided above, and 30 FPS on the iGPU at the slowest frames.
-16. **Into the water.** The seabed bent by the surface, the shore reflected in it.
-17. **Ray tracing.** Sharper reflections and softer shadows, as toggles on GPUs that have it.
+16. **Ray tracing.** Sharper reflections and softer shadows, as toggles on GPUs that have it.
 
 Sound waits; seasons (the date moving on each day, with snow and sea ice: the owner's winter
-references show snow capping the boulders, thin plates of ice, and a low sun across them) come after.
+references show snow capping the boulders, thin plates of ice, and a low sun across them) come after,
+and rain, to be got right someday.
 
 ## Waiting for a reason
 

@@ -48,7 +48,7 @@ class Random {
 };
 
 // The waves the wind raises: a dozen long ones that move the surface, from a few meters (more, the
-// stronger the wind) down to half a meter, heading mostly the way it blows; and finer ripples,
+// stronger the wind) down to half a meter, heading mostly the way it blows; and shorter waves,
 // spread more widely, that only shade it. Each is about as steep as wind-driven waves are, the
 // longest a little steeper; their crests sharpen together without ever folding over.
 std::uint32_t wavesFor(glm::vec2 wind, WaveData* waves) {
