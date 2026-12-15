@@ -346,6 +346,8 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
     finish_->reloadShader(spirv);
   } else if (name == "water") {
     water_->reloadShader(spirv);
+  } else if (name == "waves") {
+    water_->reloadWaves(spirv);
   }
 }
 
@@ -1140,6 +1142,15 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
   stamp(1);
 
+  // The water's waves, worked out for this frame before anything is drawn.
+  bool water = scene.water && water_->available();
+  if (water) {
+    beginPass(1);
+    water_->prepare(commands, frame, *scene.water, scene.camera.position, [this](GpuBuffer buffer) { retire({recordings_, {buffer}}); });
+    endPass(1);
+  }
+  stamp(2);
+
   // The shadow pass: every shape's depth as the sun sees it, before the scene reads it.
   if (shadows) {
     constexpr VkPipelineStageFlags2 depthStages =
@@ -1162,16 +1173,14 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     VkRect2D shadowScissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
     vkCmdSetViewport(commands, 0, 1, &shadowViewport);
     vkCmdSetScissor(commands, 0, 1, &shadowScissor);
-    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances, 1);
+    drawBatches(shadowPipeline_, shadowCutoutPipeline_, frameSet, instances, 2);
     vkCmdEndRendering(commands);
     imageBarrier(commands, shadowMap_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   }
-  stamp(2);
+  stamp(3);
 
-  bool water = scene.water && water_->available();
-  if (water) water_->prepare(commands, frame, *scene.water, scene.camera.position, [this](GpuBuffer buffer) { retire({recordings_, {buffer}}); });
 
   // Attachments start fresh each frame. The barriers also wait for the previous frame's reading of
   // the drawn picture and copy out of the finished one before drawing over them.
@@ -1231,8 +1240,8 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
 
-  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances, 2);
-  stamp(3);
+  drawBatches(litPipeline_, litCutoutPipeline_, frameSet, instances, 3);
+  stamp(4);
 
   // The sky last, so it's shaded only where nothing else was drawn.
   SkyPushConstants sky{glm::vec4(scene.stars ? 1.0f : 0.0f, scene.camera.verticalFov / static_cast<float>(std::max(1u, size_.height)),
@@ -1240,29 +1249,29 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyLayout_, 0, 1, &frameSet, 0, nullptr);
   vkCmdPushConstants(commands, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
-  beginPass(3);
+  beginPass(4);
   vkCmdDraw(commands, 3, 1, 0, 0);
-  endPass(3);
-  stamp(4);
+  endPass(4);
+  stamp(5);
   if (work) {
-    work->passes[3].draws = 1;
-    work->passes[3].shapes = 1;
-    work->passes[3].triangles = 1;
+    work->passes[4].draws = 1;
+    work->passes[4].shapes = 1;
+    work->passes[4].triangles = 1;
   }
 
   // The water last of all, over what's under it.
   if (water) {
-    beginPass(4);
+    beginPass(5);
     std::uint64_t triangles = water_->draw(commands, frame, frameSet);
-    endPass(4);
+    endPass(5);
     if (work) {
-      work->passes[4].draws = 1;
-      work->passes[4].shapes = 1;
-      work->passes[4].triangles = triangles;
+      work->passes[5].draws = 1;
+      work->passes[5].shapes = 1;
+      work->passes[5].triangles = triangles;
     }
   }
 
-  stamp(5);
+  stamp(6);
   vkCmdEndRendering(commands);
 
   // Finishing: with an atmosphere, the exposure adapts to what was drawn; then the picture is
@@ -1272,11 +1281,11 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   if (atmosphere) {
-    beginPass(5);
+    beginPass(6);
     finish_->recordExposure(commands, finishing);
-    endPass(5);
+    endPass(6);
   }
-  stamp(6);
+  stamp(7);
   VkRenderingAttachmentInfo picture{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   picture.imageView = resolved_.view;
   picture.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1290,21 +1299,21 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBeginRendering(commands, &finishRendering);
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
-  beginPass(6);
+  beginPass(7);
   finish_->recordFinish(commands, finishing);
-  endPass(6);
-  stamp(7);
+  endPass(7);
+  stamp(8);
   if (work) {
-    work->passes[6].draws = 1;
-    work->passes[6].shapes = 1;
-    work->passes[6].triangles = 1;
+    work->passes[7].draws = 1;
+    work->passes[7].shapes = 1;
+    work->passes[7].triangles = 1;
   }
   if (overlay) {
-    beginPass(7);
+    beginPass(8);
     overlay(commands);
-    endPass(7);
+    endPass(8);
   }
-  stamp(8);
+  stamp(9);
   vkCmdEndRendering(commands);
 
   imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,

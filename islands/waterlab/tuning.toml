@@ -29,6 +29,7 @@ wind_speed = 5.0        # meters a second, when the island opens
 wind_from = 255.0       # compass degrees the wind blows from, when the island opens: off the sea
 wind_change = 4.0       # meters a second, each second a wind key is held
 wind_turn = 45.0        # degrees, each second a wind-turning key is held
+fetch_km = 30.0         # km of open water the wind has crossed, when the island opens
 
 [ground]
 color = [0.18, 0.18, 0.18]   # linear RGB: Sky Lab's neutral grey

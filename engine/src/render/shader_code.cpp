@@ -48,6 +48,7 @@ std::vector<std::uint32_t> shaderCode(std::string_view name) {
   if (name == "atmosphere") return words(shaders::atmosphere, shaders::atmosphere_size);
   if (name == "finish") return words(shaders::finish, shaders::finish_size);
   if (name == "water") return words(shaders::water, shaders::water_size);
+  if (name == "waves") return words(shaders::waves, shaders::waves_size);
   throw std::runtime_error("No shader named " + std::string(name));
 #endif
 }

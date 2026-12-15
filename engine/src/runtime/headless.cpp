@@ -53,15 +53,17 @@ void reportWork(const render::Renderer::Work& work, const physics::World::Counts
       continue;
     }
     // The interface draws itself, so only its shader runs are counted; shadows' pixels are the
-    // shadow map's, not the picture's; and the sky tables and the exposure are compute alone.
+    // shadow map's, not the picture's; and the sky tables, the waves and the exposure are compute
+    // alone.
     std::string_view name = pass.name;
-    bool drawCounts = name != "interface" && name != "sky tables" && name != "exposure";
+    bool compute = name == "sky tables" || name == "waves" || name == "exposure";
+    bool drawCounts = name != "interface" && !compute;
     bool shadows = name == "shadows";
     bool runs = work.shaderRunsCounted;
     log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9} {:>13}", pass.name, drawCounts ? grouped(pass.draws) : "-",
               drawCounts ? grouped(pass.shapes) : "-", drawCounts ? grouped(pass.triangles) : "-",
               runs ? grouped(pass.vertexRuns) : "-", runs ? grouped(pass.pixelRuns) : "-",
-              runs && !shadows && name != "sky tables" && name != "exposure" ? std::format("{:.2f}", static_cast<double>(pass.pixelRuns) / pixels) : "",
+              runs && !shadows && !compute ? std::format("{:.2f}", static_cast<double>(pass.pixelRuns) / pixels) : "",
               runs ? grouped(pass.computeRuns) : "-");
   }
   if (!work.shaderRunsCounted) log::info("  (this GPU can't count shader runs)");

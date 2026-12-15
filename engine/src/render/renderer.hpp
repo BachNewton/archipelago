@@ -84,7 +84,7 @@ class Renderer {
   // The stages of a frame, in the order the GPU does them: working out the sky's pictures and
   // light, the sun's shadows, the scene's shapes, the sky behind them, the water over them,
   // measuring the exposure, finishing the picture, and the interface over it.
-  static constexpr std::array<const char*, 8> kStages{"sky tables", "shadows", "shapes", "sky", "water", "exposure", "finish", "interface"};
+  static constexpr std::array<const char*, 9> kStages{"sky tables", "waves", "shadows", "shapes", "sky", "water", "exposure", "finish", "interface"};
 
   // The work one frame asks of the GPU, counted rather than timed: the same frame counts exactly
   // the same every run on the same GPU and driver, however busy the machine is, so two versions of

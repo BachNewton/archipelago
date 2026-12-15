@@ -163,6 +163,12 @@ struct Water {
   float level = 0.0f;
   float time = 0.0f;              // seconds, which the waves move by: advance it to animate them
   glm::vec2 wind{5.0f, 0.0f};     // meters a second along x and z, the way it blows: the waves' size and heading
+  // How far the wind has blown over open water to get here, in meters: the same wind raises
+  // longer, higher waves across an open sea than in a sound among islands.
+  float fetch = 30000.0f;
+  // About how high the highest third of the waves stand, trough to crest, in meters, for this wind
+  // and fetch: for keeping a camera above them.
+  float waveHeight() const;
   // How much of each color the water takes out of light per meter, and how much it sends off in
   // other directions: absorbing blue and scattering more makes the murky green-brown of the Baltic.
   glm::vec3 absorption{0.45f, 0.12f, 0.3f};

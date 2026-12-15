@@ -58,13 +58,25 @@ An island is an `Island`; an `App` is interface only, like the launcher.
   from a model of the pupil and lens, drifting as the eye does), faint by day and strong in the
   dark.
 - Water (`Scene::water`): a level surface to the horizon, on rings of mesh that follow the
-  camera, finest near it, raised into Gerstner waves the wind sets; shorter waves only shade
-  it, and fade into roughness as they shrink below a pixel, so far water spreads glints wide
-  rather than shimmering. It reflects the sky by Fresnel, glints the sun, and absorbs
-  and scatters by color, blending over what was drawn beneath it with two outputs (dual-source
-  blending): its own light, added, and how much of the bottom still shows, multiplied. A
-  height map of the ground gives its depth everywhere, which colors it, calms waves over the
-  shallows and laces the waterline with foam.
+  camera, finest near it. Its waves are worked out on the GPU each frame (`waves.slang`): a
+  spectrum of wind waves for the wind and the fetch, the open water it has crossed (JONSWAP, with
+  Donelan and Banner's spread of directions), turned by inverse Fourier transforms into three
+  repeating patches of unrelated sizes, so no repeat lines up from any height, their points
+  moving sideways toward the crests to sharpen them. The largest is sized to the sea's main waves,
+  about 15 of them across (100 to 400 m), and always holds them: in a smaller patch their repeat
+  showed from afar. Gusts drift across with the wind as streaks along it, varying the shorter
+  waves: ruffled stretches and calmer ones, cat's paws on a calm. The patches are read averaged
+  over what each pixel covers, and the spread of slopes the averaging smooths away becomes
+  roughness (LEAN mapping), so far water spreads the sun's glints as wide as its waves would, with
+  no line where waves give way to roughness; up close, magnified, they're read by a cubic
+  B-spline, as straight-line blending between their points showed in the glints as squares. It reflects the sky by
+  Fresnel, glints the sun, and absorbs and scatters by color, blending over what was drawn
+  beneath it with two outputs (dual-source blending): its own light, added, and how much of the
+  bottom still shows, multiplied. A height map of the ground gives its depth everywhere, which
+  colors it, caps the main waves at about 0.6 of the depth as breaking does, fades the short ones
+  in the last 30 cm, and laces the waterline with foam (the rings read it averaged over the gaps
+  between them, so near land the surface doesn't wobble as they follow the camera); the light reaching the bottom loses what
+  the surface reflects of a low sun. `Water::waveHeight` says about how high the waves stand.
 - Materials are physically based, as glTF describes them: a color picture, a normal map, and a
   surface picture holding occlusion, roughness, metalness and height (glTF's occlusion-
   roughness-metalness picture, with height added in its alpha), lit by GGX (`brdf.slang`),
