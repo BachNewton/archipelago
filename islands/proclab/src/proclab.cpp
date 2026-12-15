@@ -112,16 +112,24 @@ class ProcLab final : public Island {
     at = camera_.position();
     camera_.setPosition({at.x, std::max(at.y, ground(at) + kClearance), at.z});
     at = camera_.position();
+    // The camera stays near the point everything is drawn from, which moves with it, so it's as
+    // precise anywhere in the endless world as at its middle: positions are kept to about seven
+    // digits, and far out the camera's facing, and so the whole view, would jitter.
+    if (std::abs(at.x) > kRecenter || std::abs(at.z) > kRecenter) {
+      origin_ += glm::dvec2(at.x, at.z);
+      camera_.setPosition({0.0f, at.y, 0.0f});
+      at = camera_.position();
+    }
 
     // The land for where the camera is now. A new world is made in the background while the old one
     // shows, and swapped in once it has all its detail here. Headless runs wait for every tile, so
     // what they show doesn't depend on the machine's speed.
     detail_ = std::clamp(detail_, 1.0f, 12.0f);
     auto bring = [&](Landscape& land) {
-      land.update(at, detail_);
+      land.update(world(at), detail_);
       while (!context.realTime() && !land.settled()) {
         land.waitForWork();
-        land.update(at, detail_);
+        land.update(world(at), detail_);
       }
     };
     if (next_) {
@@ -160,7 +168,8 @@ class ProcLab final : public Island {
     glm::vec3 forward = glm::normalize(scene.camera.target - eye);
     for (const std::shared_ptr<const Tile>& tile : land_->shown()) {
       float size = tile->key.size();
-      glm::vec2 corner = tile->key.corner();
+      // Where the tile is from the point everything is drawn from.
+      glm::vec2 corner(static_cast<double>(tile->key.x) * size - origin_.x, static_cast<double>(tile->key.z) * size - origin_.y);
       glm::vec3 middle(corner.x + size * 0.5f, (tile->lowest + tile->highest) * 0.5f, corner.y + size * 0.5f);
       float radius = 0.5f * std::sqrt(2.0f * size * size + (tile->highest - tile->lowest) * (tile->highest - tile->lowest));
       glm::vec3 toward = middle - eye;
@@ -177,7 +186,14 @@ class ProcLab final : public Island {
   }
 
  private:
-  float ground(glm::vec3 at) const { return land_->terrain().height(at.x, at.z); }
+  // Where a point the camera's near is in the world.
+  glm::vec3 world(glm::vec3 near) const {
+    return {static_cast<float>(origin_.x + near.x), near.y, static_cast<float>(origin_.y + near.z)};
+  }
+  float ground(glm::vec3 near) const {
+    glm::vec3 at = world(near);
+    return land_->terrain().height(at.x, at.z);
+  }
 
   // A color for each tile size, from red for the finest round the hues, with a checker of lighter
   // and darker tiles so neighbors of one size stand apart.
@@ -209,9 +225,11 @@ class ProcLab final : public Island {
   }
 
   static constexpr float kClearance = 2.0f;  // meters the camera keeps above the ground
+  static constexpr float kRecenter = 1000.0f;  // meters the camera goes from the drawing point before it moves
 
   kits::FlyCamera camera_;
   kits::SkyClock clock_;
+  glm::dvec2 origin_{0.0};  // where in the world everything is drawn from, along x and z
   std::unique_ptr<Landscape> land_;  // the world shown
   std::unique_ptr<Landscape> next_;  // a new world being made, until it's ready to show
   std::shared_ptr<const render::Material> matte_ = std::make_shared<render::Material>(render::Material{.roughness = 0.95f});

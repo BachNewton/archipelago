@@ -23,6 +23,10 @@ adding to how the world is generated, learning about the process along the way (
   splits into four while the camera is within `land.detail` of its widths, once all four are made;
   until then it shows itself. Skirts hang from every tile's edges, so where a finer tile meets a
   coarser one no gap shows. Only the tiles in view are drawn, nearest first.
+- Everything is drawn from a point that follows the camera, moving whenever the camera gets a
+  kilometer from it, so the world is as precise anywhere as at its middle. Fast flight high up
+  covers hundreds of kilometers, and drawn from the world's middle, the view jittered far out:
+  20 pixels a frame at 300 km, the sun showing it most. Tiles keep their true places in the world.
 - Level of detail is the lever for speed: `land.detail`, the "Land detail" slider in the debug
   menu, with each setting's cost counted. Triangles grow with its square: at the ultrawide's size,
   the opening view draws 0.45 million at 2, 1.4 million at 4 and 4.4 million at 8. A frame rate
