@@ -74,10 +74,19 @@ void Ui::handleMouse(const SDL_Event& event, float pixelDensity) {
 
 void Ui::update() { context_->Update(); }
 
-void Ui::render(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber) {
-  renderer_->begin(commands, size, frameNumber);
+bool Ui::prepare(VkExtent2D size) {
+  renderer_->beginCollecting(size);
   context_->Render();
-  renderer_->end();
+  renderer_->endCollecting();
+  prepared_ = true;
+  return renderer_->changed();
+}
+
+void Ui::render(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber) {
+  VkExtent2D collected = renderer_->collectedSize();
+  if (!prepared_ || collected.width != size.width || collected.height != size.height) prepare(size);
+  prepared_ = false;
+  renderer_->draw(commands, frameNumber);
 }
 
 }  // namespace archipelago::ui

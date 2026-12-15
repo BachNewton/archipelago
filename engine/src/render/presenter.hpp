@@ -21,8 +21,9 @@ class Presenter {
   VkFormat format() const { return format_; }
   VkExtent2D extent() const { return extent_; }
 
-  // Draws one frame and shows it. Skips the frame while the window has no area.
-  void present(Renderer& renderer, const Scene& scene, VkExtent2D windowPixels, const Renderer::Overlay& overlay = {});
+  // Draws one frame and shows it. Skips the frame while the window has no area. Returns whether the
+  // window shows the frame as drawn: not when it was skipped, or the window changed under it.
+  bool present(Renderer& renderer, const Scene& scene, VkExtent2D windowPixels, const Renderer::Overlay& overlay = {});
 
   // Whether frames wait for the display's refresh. Without the limit the frame rate shows what
   // the app could reach, at the cost of tearing.

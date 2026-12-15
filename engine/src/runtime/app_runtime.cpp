@@ -1,5 +1,5 @@
 // Runs an app: a window with UI documents over a plain background, and input. No 3D scene,
-// physics, stats overlay or debug menu.
+// physics, stats overlay or debug menu. The window is drawn only when what it shows changes.
 
 #include <archipelago/core/log.hpp>
 #include <archipelago/core/process.hpp>
@@ -25,7 +25,9 @@
 namespace archipelago {
 namespace {
 
-constexpr Uint32 kHiddenPollMilliseconds = 50;  // how often a hidden app looks for something to do
+// How long an app with nothing new to draw waits for input before looking for something to do, such
+// as an update downloading or an island quitting.
+constexpr Sint32 kIdleWaitMilliseconds = 100;
 
 int finish(const render::Gpu& gpu, int exitCode) {
   if (gpu.validating() && gpu.validationErrors() > 0) {
@@ -78,10 +80,15 @@ int runWindowed(App& app, const WindowOptions& options) {
     Uint64 previous = SDL_GetTicksNS();
     std::uint64_t frameNumber = 0;
     bool running = true;
+    bool idle = false;          // the last pass drew nothing new
+    bool windowChanged = true;  // the window needs drawing again, whatever the interface shows
+    std::optional<glm::vec3> drawnBackground;
     while (running && !context.quitRequested()) {
+      if (idle) SDL_WaitEventTimeout(nullptr, kIdleWaitMilliseconds);
       SDL_Event event;
       while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT) running = false;
+        if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) windowChanged = true;
         handleFullscreenKeys(event, window.get());
         // A button still down from another window, such as an island that just quit, isn't a new press.
         if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) driver.block(input);
@@ -98,15 +105,23 @@ int runWindowed(App& app, const WindowOptions& options) {
 
       VkExtent2D pixels = pixelSize(window.get());
       if (windowShowsNothing(window.get(), pixels)) {
-        SDL_Delay(kHiddenPollMilliseconds);
+        windowChanged = true;
+        idle = true;
         continue;
       }
       ui.resize(pixels, SDL_GetWindowDisplayScale(window.get()));
       ui.update();
+      glm::vec3 background = app.background();
+      bool interfaceChanged = ui.prepare(pixels);
+      idle = !interfaceChanged && !windowChanged && drawnBackground == background;
+      if (idle) continue;
       render::Scene scene;
-      scene.skyColor = app.background();
+      scene.skyColor = background;
       ++frameNumber;
-      presenter.present(renderer, scene, pixels, [&](VkCommandBuffer commands) { ui.render(commands, renderer.size(), frameNumber); });
+      bool shown =
+          presenter.present(renderer, scene, pixels, [&](VkCommandBuffer commands) { ui.render(commands, renderer.size(), frameNumber); });
+      windowChanged = !shown;
+      drawnBackground = background;
     }
     vkDeviceWaitIdle(gpu.device());
     if (options.returnFocusTo) allowToTakeFocus(options.returnFocusTo);

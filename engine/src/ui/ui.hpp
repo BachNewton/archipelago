@@ -33,6 +33,11 @@ class Ui {
   // Passes mouse events on; `pixelDensity` turns SDL's window coordinates into pixels.
   void handleMouse(const SDL_Event& event, float pixelDensity);
   void update();
+  // Works out what the interface draws at this size in pixels, without drawing it. Returns whether
+  // that differs from what render() last drew.
+  bool prepare(VkExtent2D size);
+  // Draws the interface: what prepare() worked out, if it was called at this size since the last
+  // render(), and otherwise what it works out now.
   void render(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber);
   void reloadShader(std::span<const std::uint32_t> spirv) { renderer_->reloadShader(spirv); }
   void addImage(std::string name, std::span<const unsigned char> png) { renderer_->addImage(std::move(name), png); }
@@ -50,6 +55,7 @@ class Ui {
   std::unique_ptr<UiRenderer> renderer_;
   Rml::ElementInstancerGeneric<GraphElement> graphInstancer_;
   Rml::Context* context_ = nullptr;
+  bool prepared_ = false;
 };
 
 }  // namespace archipelago::ui

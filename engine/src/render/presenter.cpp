@@ -182,11 +182,11 @@ void Presenter::rebuild(VkExtent2D windowPixels) {
   }
 }
 
-void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windowPixels, const Renderer::Overlay& overlay) {
+bool Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windowPixels, const Renderer::Overlay& overlay) {
   if (stale_ || windowPixels.width != extent_.width || windowPixels.height != extent_.height || !swapchain_) {
     rebuild(windowPixels);
   }
-  if (extent_.width == 0 || extent_.height == 0 || !swapchain_) return;
+  if (extent_.width == 0 || extent_.height == 0 || !swapchain_) return false;
   renderer.resize(extent_);
 
   using Clock = std::chrono::steady_clock;
@@ -216,7 +216,7 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
   VkResult acquired = vkAcquireNextImageKHR(device, swapchain_, UINT64_MAX, frame.imageAcquired, VK_NULL_HANDLE, &index);
   if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
     stale_ = true;
-    return;
+    return false;
   }
   timings_.acquiring = since();
   if (acquired != VK_SUBOPTIMAL_KHR) check(acquired, "Getting a window image");
@@ -284,6 +284,7 @@ void Presenter::present(Renderer& renderer, const Scene& scene, VkExtent2D windo
   }
 
   frame_ = (frame_ + 1) % Renderer::kFramesInFlight;
+  return !stale_;
 }
 
 }  // namespace archipelago::render

@@ -160,19 +160,47 @@ void UiRenderer::createPipeline(std::span<const std::uint32_t> spirv) {
   vkDestroyShaderModule(device, module, nullptr);
 }
 
-void UiRenderer::begin(VkCommandBuffer commands, VkExtent2D size, std::uint64_t frameNumber) {
-  commands_ = commands;
+void UiRenderer::beginCollecting(VkExtent2D size) {
+  collecting_ = true;
   size_ = size;
-  frame_ = frameNumber;
   scissorEnabled_ = false;
-  releaseFinished();
-  vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+  collected_.clear();
 }
 
-void UiRenderer::end() { commands_ = VK_NULL_HANDLE; }
+bool UiRenderer::Draw::sameAs(const Draw& other) const {
+  return geometrySerial == other.geometrySerial && textureSerial == other.textureSerial && translation == other.translation &&
+         scissor.offset.x == other.scissor.offset.x && scissor.offset.y == other.scissor.offset.y &&
+         scissor.extent.width == other.scissor.extent.width && scissor.extent.height == other.scissor.extent.height;
+}
+
+bool UiRenderer::changed() const {
+  if (size_.width != drawnSize_.width || size_.height != drawnSize_.height) return true;
+  return !std::ranges::equal(collected_, drawn_, [](const Draw& a, const Draw& b) { return a.sameAs(b); });
+}
+
+void UiRenderer::draw(VkCommandBuffer commands, std::uint64_t frameNumber) {
+  frame_ = frameNumber;
+  releaseFinished();
+  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+  UiConstants constants{{2.0f / static_cast<float>(std::max(1u, size_.width)), 2.0f / static_cast<float>(std::max(1u, size_.height))}, {}};
+  for (const Draw& draw : collected_) {
+    vkCmdSetScissor(commands, 0, 1, &draw.scissor);
+    constants.translation[0] = draw.translation.x;
+    constants.translation[1] = draw.translation.y;
+    vkCmdPushConstants(commands, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), &constants);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &draw.texture->descriptor, 0, nullptr);
+    VkDeviceSize offset = 0;
+    vkCmdBindVertexBuffers(commands, 0, 1, &draw.geometry->vertices.buffer, &offset);
+    vkCmdBindIndexBuffer(commands, draw.geometry->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(commands, draw.geometry->indexCount, 1, 0, 0, 0);
+  }
+  drawn_ = collected_;
+  drawnSize_ = size_;
+}
 
 Rml::CompiledGeometryHandle UiRenderer::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) {
   auto* geometry = new Geometry();
+  geometry->serial = nextSerial_++;
   geometry->vertices = render::createBuffer(gpu_, std::max<std::size_t>(vertices.size(), 1) * sizeof(Rml::Vertex),
                                             VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
   geometry->indices = render::createBuffer(gpu_, std::max<std::size_t>(indices.size(), 1) * sizeof(int), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
@@ -186,19 +214,11 @@ Rml::CompiledGeometryHandle UiRenderer::CompileGeometry(Rml::Span<const Rml::Ver
 }
 
 void UiRenderer::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle textureHandle) {
-  if (!commands_ || size_.width == 0 || size_.height == 0) return;
+  if (!collecting_ || size_.width == 0 || size_.height == 0) return;
   auto* geometry = reinterpret_cast<Geometry*>(handle);
   auto* texture = textureHandle ? reinterpret_cast<Texture*>(textureHandle) : white_;
-
   VkRect2D scissor = scissorEnabled_ ? scissor_ : VkRect2D{{0, 0}, size_};
-  vkCmdSetScissor(commands_, 0, 1, &scissor);
-  UiConstants constants{{2.0f / static_cast<float>(size_.width), 2.0f / static_cast<float>(size_.height)}, {translation.x, translation.y}};
-  vkCmdPushConstants(commands_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), &constants);
-  vkCmdBindDescriptorSets(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &texture->descriptor, 0, nullptr);
-  VkDeviceSize offset = 0;
-  vkCmdBindVertexBuffers(commands_, 0, 1, &geometry->vertices.buffer, &offset);
-  vkCmdBindIndexBuffer(commands_, geometry->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-  vkCmdDrawIndexed(commands_, geometry->indexCount, 1, 0, 0, 0);
+  collected_.push_back({geometry, texture, geometry->serial, texture->serial, translation, scissor});
 }
 
 void UiRenderer::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
@@ -243,6 +263,7 @@ void UiRenderer::SetScissorRegion(Rml::Rectanglei region) {
 
 UiRenderer::Texture* UiRenderer::createTexture(const Rml::byte* rgba, std::uint32_t width, std::uint32_t height, VkFormat format) {
   auto* texture = new Texture();
+  texture->serial = nextSerial_++;
   // Generated textures (font atlases) are UNORM: they're white with coverage in alpha, which an
   // sRGB decode would distort. Images are sRGB, decoded to linear when sampled.
   texture->image = render::createImage(gpu_, format, {width, height}, VK_SAMPLE_COUNT_1_BIT,

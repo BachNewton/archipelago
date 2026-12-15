@@ -124,7 +124,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
     input::InputDriver driver(window.get());
 
     EngineSettings settings;
-    settings.showStats = options.showStats;
+    settings.showStats = options.showStats && island->hasWorld();
     settings.limitToDisplay = options.limitToDisplay;
     DebugOptions debug;
     Tuning tuning;

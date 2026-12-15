@@ -19,10 +19,10 @@ struct EngineSettings {
 };
 
 // The engine's section of the debug menu, followed by the start of the island's. An island
-// without a world has no anti-aliasing, shadows or physics to show or change.
+// without a world has no stats overlay, anti-aliasing, shadows or physics to show or change.
 inline void addEngineOptions(DebugOptions& debug, EngineSettings& settings, const std::string& projectName, bool hasWorld) {
   debug.section("Engine");
-  debug.toggle("Stats overlay", settings.showStats);
+  if (hasWorld) debug.toggle("Stats overlay", settings.showStats);
   debug.toggle("Limit frame rate to display", settings.limitToDisplay);
   if (hasWorld) {
     debug.toggle("Anti-aliasing (4x MSAA)", settings.antiAliasing);

@@ -1,12 +1,17 @@
 # Engine
 
 Islands and the client use only `include/archipelago/`; everything in `src/` is private.
-An island is an `Island`; an `App` is interface only, like the launcher.
+An island is an `Island`; an `App` is interface only, like the launcher. An app's window is drawn
+only when what it shows changes: each pass collects what the interface would draw and compares it
+with what was drawn last, and between changes the app waits for input, looking at its own work
+(an update downloading, an island quitting) at least ten times a second. The owner found a
+launcher that redrew at the display's rate a waste of the GPU for a screen that rarely changes.
 
 - An island has a 3D world unless it says it hasn't (`hasWorld()`), as a tool that's only an
   interface does: then its renderer is interface-only, clearing to the scene's sky color with
-  nothing set up for 3D, and the debug menu leaves out the shadow and physics options. It keeps
-  everything else an island has: the debug menu, the stats overlay, tuning, downloads and F5.
+  nothing set up for 3D, and the debug menu leaves out the shadow and physics options. It has no
+  stats overlay either, by the owner's choice. It keeps everything else an island has: the debug
+  menu, tuning, downloads and F5.
 - Islands read input through actions. A tool that shows the devices themselves reads them raw
   through `Input::devices()`: keys held and pressed, mouse buttons, motion and wheel, and each
   controller's name, family, face button labels, buttons, raw sticks and triggers, and whether it
@@ -14,9 +19,9 @@ An island is an `Island`; an `App` is interface only, like the launcher.
 
 - Every island gets the same debug tools: the debug menu on ~ (both stick buttons on a
   controller), holding the engine's options and the island's own, one line each
-  (`DebugOptions`); and the stats overlay, styled after three.js's stats panel. The
-  overlay shows the app's own share next to the machine's total, and its numbers change
-  only twice a second with steady graph scales: the owner found per-frame numbers
+  (`DebugOptions`); and, in an island with a world, the stats overlay, styled after three.js's
+  stats panel. The overlay shows the app's own share next to the machine's total, and its numbers
+  change only twice a second with steady graph scales: the owner found per-frame numbers
   unreadable.
 - Physics steps at a fixed rate each island chooses (60 unless it says otherwise).
   Drawing blends between the last two steps and smooths measured frame times, so motion is

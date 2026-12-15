@@ -135,7 +135,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
   std::unique_ptr<ui::StatsOverlay> statsOverlay;
   std::unique_ptr<ui::DebugMenu> debugMenu;
   std::unique_ptr<stats::SystemMonitor> monitor;
-  if (options.showStats) {
+  if (options.showStats && island->hasWorld()) {
     statsOverlay = std::make_unique<ui::StatsOverlay>(ui.context());
     monitor = std::make_unique<stats::SystemMonitor>(stats::GpuIdentity{gpu.vendorId(), gpu.luid()});
   }

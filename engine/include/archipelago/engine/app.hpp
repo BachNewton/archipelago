@@ -65,7 +65,8 @@ class App {
 
   // Called once: declare input actions and load documents.
   virtual void start(AppContext& context) = 0;
-  // Called every frame with the time since the previous one, including while the window is hidden.
+  // Called with the time since the previous call: every frame while what the window shows changes,
+  // and otherwise on every input and at least ten times a second, including while it's hidden.
   virtual void update(AppContext& context, float seconds) = 0;
   // The color behind the documents, linear RGB.
   virtual glm::vec3 background() const { return {0.010f, 0.014f, 0.022f}; }
