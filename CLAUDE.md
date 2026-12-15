@@ -27,8 +27,10 @@ makes is in a form Claude can write and the owner can judge by seeing it.
   applies to one area goes in that area's own CLAUDE.md (`engine/`, `client/`,
   `islands/`, and every island has one), not here. Say each thing in one place.
   `README.md` stays short and general, for people.
-- `docs/plan.md` holds only what's still ahead: finished phases come out as they finish,
-  and the file is deleted when the plan is done.
+- Each island keeps its own plan, `islands/<slug>/plan.md`, holding only what's still ahead:
+  finished phases come out as they finish, and the file is deleted when the plan is done. Islands
+  move ahead side by side, each in its own session. `docs/plan.md` holds what's left of Skerry
+  and its labs under the same rule, and nothing new joins it.
 - `docs/tabled.md` holds known issues the owner has accepted for now, each with what's
   known and what to try next. An entry goes once it's fixed.
 
@@ -48,7 +50,7 @@ makes is in a form Claude can write and the owner can judge by seeing it.
 - **Host** and **guests**: in multiplayer, the player whose island the others join, and
   those who join.
 - **The floor**: the least everything must meet (the iGPU, and an island's minimum frame rate).
-- **Phase**: one step of `docs/plan.md`.
+- **Phase**: one step of a plan.
 
 ## Platforms
 

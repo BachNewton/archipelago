@@ -10,7 +10,8 @@ Each island is a folder here, `islands/<slug>/`, with:
 - `credits.toml`, if any of its art was made by others: an `[[art]]` for each artist, with who
   it's `by`, what they `made` and where it's from, what it `became` in the island, and its
   `license` in brief. The launcher's credits page shows it, built into the app.
-- its own `CLAUDE.md`: its kind and the owner's intent for it, and what the code doesn't say.
+- its own `CLAUDE.md`: its kind and the owner's intent for it, and what the code doesn't say;
+- `plan.md` while it has work ahead (see the root `CLAUDE.md`).
 
 Anti-aliasing (4x MSAA) is on unless an island says otherwise (`Island::antiAliasing`). It
 shows on objects, so an island that draws them keeps it, its cost counted (`--work` gives the
