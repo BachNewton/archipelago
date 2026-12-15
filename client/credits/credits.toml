@@ -81,6 +81,14 @@ by = "Ricardo Cabello (mrdoob)"
 work = ["stats.js, three.js's stats panel"]
 gives = "The look of the stats overlay every island has: frames per second and milliseconds as small live graphs."
 
+[[idea]]
+name = "Land from a seed"
+by = "Ken Perlin; F. Kenton Musgrave; Íñigo Quílez"
+work = ["\"An Image Synthesizer\" (1985) and \"Improving Noise\" (2002)",
+        "\"Texturing and Modeling: A Procedural Approach\" (1994), his chapters on fractal terrain",
+        "\"Value Noise Derivatives\" and his articles on terrain, iquilezles.org"]
+gives = "The Procedural Generation Lab's land: Perlin's noise makes its hills, Musgrave's ridged multifractal sharpens its mountain crests, and Quílez's noise that knows its own slope wears its slopes smooth as water would."
+
 [[font]]
 name = "JetBrains Mono"
 by = "Philipp Nurullin, Konstantin Bulenkov and JetBrains"

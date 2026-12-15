@@ -22,4 +22,7 @@ adding to how the world is generated, learning about the process along the way (
   coarsens with distance, set in the debug menu, with each setting's cost counted. A frame rate
   is a setting of the lever, chosen per GPU, rather than a target fixed ahead.
 - It opens on the same world every time, so versions can be compared; a key, or a controller
-  button, makes a new random world.
+  button, makes a new random world. `world.seed` in the tuning picks one, so `--tune world.seed=N`
+  shows any world headless.
+- `scripts/` holds input scripts for headless views: `new-world.txt` asks for a new world, and
+  `climb.txt` rises to about 9 km and looks down.

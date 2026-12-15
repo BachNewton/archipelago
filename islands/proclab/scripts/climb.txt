@@ -1,0 +1,6 @@
+# Climbs from the opening view to about 9 km up, then tips the view down over the land.
+#   archipelago --island proclab --headless --frames 240 --script islands/proclab/scripts/climb.txt --out out/climb.png
+0.0   rise 1
+3.0   rise 0
+3.0   turn_keys 0 -1
+3.4   turn_keys 0 0

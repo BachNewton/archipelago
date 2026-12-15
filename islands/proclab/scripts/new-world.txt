@@ -1,0 +1,4 @@
+# Asks for a new world half a second in; by frame 150 it has replaced the first.
+#   archipelago --island proclab --headless --script islands/proclab/scripts/new-world.txt --out out/new-world.png
+0.5   new_world press
+0.6   new_world release

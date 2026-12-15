@@ -20,6 +20,8 @@ extern const unsigned char finish[];
 extern const std::size_t finish_size;
 extern const unsigned char water[];
 extern const std::size_t water_size;
+extern const unsigned char waves[];
+extern const std::size_t waves_size;
 }  // namespace archipelago::shaders
 #endif
 
