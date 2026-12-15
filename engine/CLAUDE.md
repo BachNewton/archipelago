@@ -67,7 +67,14 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   spectrum of wind waves for the wind and the fetch, the open water it has crossed (JONSWAP, with
   Donelan and Banner's spread of directions), turned by inverse Fourier transforms into three
   repeating patches of unrelated sizes, so no repeat lines up from any height, their points
-  moving sideways toward the crests to sharpen them. The largest is sized to the sea's main waves,
+  moving sideways toward the crests to sharpen them, held back short of folding the surface over
+  itself (which drew lumpy, cauliflower crests). Where a crest is squeezed past breaking, foam is
+  born in a picture per patch kept from frame to frame, fading where it was born as the crest runs
+  on, so whitecaps trail foam behind them; the breaking point rises with the wind, after the
+  Beaufort scale's descriptions (scattered white horses from about 4 m/s, white crests everywhere
+  by 11). Fresh foam is nearly solid and opens into drifting lace as it fades; far off it's an even
+  veil. A first frame grows its foam over a few seconds of the waves moving, so a still shows it as
+  motion does. The largest is sized to the sea's main waves,
   about 15 of them across (100 to 400 m), and always holds them: in a smaller patch their repeat
   showed from afar. Gusts drift across with the wind as streaks along it, varying the shorter
   waves: ruffled stretches and calmer ones, cat's paws on a calm. The patches are read averaged

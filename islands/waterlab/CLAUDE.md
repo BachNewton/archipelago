@@ -19,6 +19,9 @@ the Baltic near Helsinki, every feature a graphics toggle with its cost counted.
   starboard spar as a channel's gate, the four cardinal marks in black and yellow, and a round
   yellow buoy with an X. They stand fixed, as taut lines hold them with no swell here, and test
   reflection, a post seen bent through the water, and water meeting an object.
+- A tide gauge stands in the foreground of each shore's view, a little right of the middle: a
+  white post marked in black every 10 cm, thicker each half meter and meter, red at the calm
+  water's level, 3 m above it: nothing else in the lab shows how high the waves stand.
 - The camera flies anywhere (the fly camera kit), kept above the ground and the waves, so every
   shore can be seen from any height and angle. 1 to 5 (D-pad left and right) fly it to a view of
   each shore from over the water; which views to compare from is decided once the owner has seen

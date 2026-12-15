@@ -1,6 +1,9 @@
 // What the water's two shaders share: the waves worked out on the GPU (waves.slang) and the
 // surface drawn from them (water.slang).
 //
+// Whitecaps: where a patch's crest bunches up past breaking, foam is born, in a picture per patch
+// kept from frame to frame, fading where it was born as the crest that made it runs on.
+//
 // The waves are three square patches of ocean, each repeating, of unrelated sizes so their
 // repeats never line up: the longest waves in the largest, the shortest in the smallest. The
 // largest is sized to hold the sea's main waves, about 15 of them across. Each
@@ -20,6 +23,7 @@ struct WaterData {
     float4 bands;       // x: the wavenumber between the largest patch's waves and the middle one's; y: between the middle and the smallest; radians a meter
     float4 peak;        // x: the spectrum's peak, radians a second; y: its strength (JONSWAP's alpha); z: the peak's wavenumber; w: the waves' height (Water::waveHeight)
     float4 gusts;       // x: how much gusts vary the shorter waves, 0 to 1; y: the gusts' size, meters; z: how fast they drift, meters a second; w: the slopes too fine for any patch, their variance
+    float4 foam;        // x: which foam picture holds the newest foam, 0 or 1; y: seconds foam takes to fade to a third; z: the squeeze (Jacobian) below which a crest starts to break, for this wind; w: how fast foam's lace drifts, as a share of the wind's speed
 };
 
 static const uint kWavePoints = 256;

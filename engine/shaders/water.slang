@@ -24,6 +24,9 @@
 [[vk::binding(2, 1)]] Sampler2DArray waveDisplacement;
 [[vk::binding(3, 1)]] Sampler2DArray waveSlopes;
 [[vk::binding(4, 1)]] Sampler2DArray waveMoments;
+// Each patch's foam, in two pictures taking turns: water.foam.x says which is newest.
+[[vk::binding(5, 1)]] Sampler2DArray foamA;
+[[vk::binding(6, 1)]] Sampler2DArray foamB;
 // How deep the water is where there's no height map, or off its edge.
 static const float kOpenDepth = 30.0;
 
@@ -84,6 +87,17 @@ float4 sampleSmooth(Sampler2DArray picture, float2 uv, float patch) {
     return g0.y * (g0.x * a + g1.x * b) + g1.y * (g0.x * c + g1.x * d);
 }
 
+// How far the surface's points may move sideways here, as a share of the waves' full push toward
+// the crests: all of it, unless that would fold the surface over itself. The Jacobian says how the
+// surface is squeezed, 1 untouched and 0 pinched to nothing, below which it folds; where a crest
+// would go below kFlattest, the push is scaled back just enough to hold it there, so the surface
+// stays one sheet and the crest is left to break into white water instead.
+static const float kFlattest = 0.25;
+float sidewaysShare(float2 bunching, float twist) {
+    float squeeze = (1.0 + bunching.x) * (1.0 + bunching.y) - twist * twist;
+    return squeeze >= kFlattest ? 1.0 : (1.0 - kFlattest) / max(1.0 - squeeze, 1e-4);
+}
+
 // How much of a patch's waves show at a point. Waves keep their height into the shallows until
 // they break, once they're about 0.6 times as high as the water is deep: the largest patch's,
 // the sea's main waves, are capped there; the shorter patches' fade only in the last 30 cm. Gusts
@@ -118,11 +132,19 @@ VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
     float depth = depthAt(rest, spacing);
     float gust = gustAt(rest);
     float3 moved = 0.0;
+    float2 bunching = 0.0;
+    float twist = 0.0;
     for (uint patch = 0; patch < kPatches; ++patch) {
         float size = water.sizes[patch];
         float detail = max(0.0, log2(spacing * float(kWavePoints) / size));
-        moved += waveDisplacement.SampleLevel(float3(rest / size, float(patch)), detail).xyz * patchShare(patch, depth, gust);
+        float3 uv = float3(rest / size, float(patch));
+        float share = patchShare(patch, depth, gust);
+        float4 displacement = waveDisplacement.SampleLevel(uv, detail);
+        moved += displacement.xyz * share;
+        twist += displacement.w * share;
+        bunching += waveSlopes.SampleLevel(uv, detail).zw * share;
     }
+    moved.xz *= sidewaysShare(bunching, twist);
     float3 world = float3(rest.x, water.surface.x, rest.y) + moved * reach;
     VertexOutput output;
     output.position = frame.viewProjection[0] * world.x + frame.viewProjection[1] * world.y
@@ -154,11 +176,21 @@ float3 glint(float3 normal, float3 toCamera, float3 toLight, float roughness, fl
     return lightColor * distribution * visibility * fresnel(dot(toCamera, halfway)) * nl;
 }
 
-float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
-float noise(float2 p) {
-    float2 i = floor(p), f = frac(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+// Smooth noise from 0 to 1, for foam's lace, with no square grid to show.
+float noise(float2 p) { return saturate(gradientNoise(p) * 0.5 + 0.5); }
+
+// The whitecaps here: the most foam any patch has here, each read averaged over what this pixel
+// covers. (Adding them up would count a crest's foam once for each patch it breaks in.)
+float whitecapsAt(float2 rest, float2 acrossX, float2 acrossY, float depth, float gust) {
+    float foam = 0.0;
+    for (uint patch = 0; patch < kPatches; ++patch) {
+        float size = water.sizes[patch];
+        float3 uv = float3(rest / size, float(patch));
+        float here = water.foam.x < 0.5 ? foamA.SampleGrad(uv, acrossX / size, acrossY / size).r
+                                        : foamB.SampleGrad(uv, acrossX / size, acrossY / size).r;
+        foam = max(foam, here * saturate(patchShare(patch, depth, gust)));
+    }
+    return foam;
 }
 
 [shader("fragment")]
@@ -180,6 +212,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float gust = gustAt(input.rest);
     float2 slope = 0.0;
     float2 bunching = 0.0;
+    float twist = 0.0;
     float variance = water.gusts.w * gust * gust;
     for (uint patch = 0; patch < kPatches; ++patch) {
         float size = water.sizes[patch];
@@ -196,13 +229,15 @@ FragmentOutput fragmentMain(VertexOutput input) {
         if (smooth > 0.0) slopes = lerp(slopes, sampleSmooth(waveSlopes, uv.xy, uv.z), smooth);
         slope += slopes.xy * share;
         bunching += slopes.zw * share;
+        twist += waveDisplacement.SampleGrad(uv, acrossX / size, acrossY / size).w * share;
         // Only averaging over many points makes the surface look rough; magnified, the spread
         // between neighboring points is the blending's, not the waves'.
         float averaged = saturate(detail);
         variance += max(moments.x + moments.y - dot(slopes.xy, slopes.xy), 0.0) * share * share * averaged;
     }
-    // Where points crowd toward a crest the surface there is steeper than its slope at rest says.
-    slope /= max(1.0 + bunching, 0.2);
+    // Where points crowd toward a crest the surface there is steeper than its slope at rest says, by
+    // as much as the sideways push, held back short of folding, crowds them.
+    slope /= 1.0 + bunching * sidewaysShare(bunching, twist);
     float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
     float roughness = clamp(sqrt(0.0004 + variance), 0.02, 0.7);
 
@@ -245,14 +280,26 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 through = down * up * (1.0 - reflectance);
 
     // Foam: sparse flecks where the water is only a few centimeters deep, drifting, the edge pushed
-    // up and back as the waves come in; and on the steepest crests, where a wave starts to spill.
+    // up and back as the waves come in; and whitecaps, where crests have broken. Both break up into
+    // lace by a pattern of bubbles and gaps drifting with the surface: fresh foam is nearly solid,
+    // and as it fades only the densest of the lace is left. Where a pixel spans more than the
+    // pattern, it gives way to its average, so far foam is an even haze of white, not a shimmer.
     float time = water.placement.z;
+    float2 drift = water.wind.xy * water.wind.z * water.foam.w * time;
     float surge = 0.035 * sin(time * 1.3 + dot(input.rest, float2(0.31, 0.47))) + 0.03 * noise(input.rest * 0.9 + time * 0.2);
     float edge = 1.0 - smoothstep(0.0, 0.07, depth - surge);
-    float lace = noise(input.rest * 6.3 + float2(time * 0.25, -time * 0.2)) * 0.55
-               + noise(input.rest * 17.0 - time * 0.35) * 0.45;
-    float foam = saturate(smoothstep(0.72, 0.9, lace) * edge * 0.7);
-    float3 foamLight = 0.75 * (sun * max(toSun.y, 0.0) * shade + skyAbove) / kPi;
+    float lace = noise((input.rest - drift) * 6.3) * 0.55 + noise((input.rest - drift) * 17.0 + 31.0) * 0.45;
+    float spans = length(fwidth(input.spacing));
+    float far = saturate(spans * 6.0);
+    lace = lerp(lace, 0.5, far);
+    float shoreFoam = saturate(smoothstep(0.72, 0.9, lace) * edge * 0.7);
+    // Fresh foam is nearly solid; fading, it thins and opens into lace, with soft edges. Far off,
+    // where a pixel spans many flecks, it's their average: as much white as there is foam.
+    float whitecaps = whitecapsAt(input.rest, acrossX, acrossY, depth, gust);
+    float capFoam = lerp(saturate((whitecaps - lace * 0.7) * 2.5) * whitecaps, whitecaps, far);
+    float foam = max(shoreFoam, capFoam);
+    // Foam is lit as a rough white surface on the wave, so it follows the sea's shape.
+    float3 foamLight = 0.75 * (sun * saturate(dot(normal, toSun)) * shade + skyAbove * (0.5 + 0.5 * normal.y)) / kPi;
     color = lerp(color, foamLight, foam);
     through *= 1.0 - foam;
 

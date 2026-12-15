@@ -1,5 +1,7 @@
 #include "markers.hpp"
 
+#include "coast.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
@@ -14,6 +16,7 @@ constexpr glm::vec3 kRed{0.45f, 0.015f, 0.01f};
 constexpr glm::vec3 kGreen{0.015f, 0.2f, 0.04f};
 constexpr glm::vec3 kYellow{0.75f, 0.5f, 0.0f};
 constexpr glm::vec3 kBlack{0.015f, 0.015f, 0.015f};
+constexpr glm::vec3 kWhite{0.7f, 0.7f, 0.7f};
 
 constexpr int kAround = 24;
 constexpr float kPole = 0.15f;  // a spar's radius
@@ -145,6 +148,21 @@ void cones(Builder& build, bool lower, bool upper) {
   build.cone(kRadius, upper ? kHigh : kHigh + kHeight, upper ? kHigh + kHeight : kHigh, kBlack);
 }
 
+// A tide gauge: a white post marked in black every 10 cm, thicker every half meter and meter,
+// with a red line at the calm water's level, from under the seabed to 3 m above the water.
+void gauge(Builder& build) {
+  constexpr float kRadius = 0.09f;
+  float from = -12.0f;
+  for (int step = -30; step <= 30; ++step) {
+    float line = static_cast<float>(step) * 0.1f;
+    float width = step % 10 == 0 ? 0.1f : step % 5 == 0 ? 0.05f : 0.02f;
+    build.cylinder(kRadius, from, line - width * 0.5f, kWhite);
+    build.cylinder(kRadius, line - width * 0.5f, line + width * 0.5f, step == 0 ? kRed : kBlack);
+    from = line + width * 0.5f;
+  }
+  build.cylinder(kRadius, from, 3.2f, kWhite);
+}
+
 }  // namespace
 
 Markers makeMarkers() {
@@ -186,6 +204,12 @@ Markers makeMarkers() {
     glm::mat4 transform = glm::translate(glm::mat4(1.0f), buoy + glm::vec3(0.0f, 2.5f, 0.0f));
     transform = glm::rotate(transform, turn, glm::vec3(0.0f, 0.0f, 1.0f));
     markers.boxes.push_back({glm::scale(transform, glm::vec3(0.07f, 0.6f, 0.07f)), kYellow});
+  }
+
+  // A gauge in the foreground of each shore's view, a little right of the middle, in the water.
+  for (const Coast::Shore& shore : Coast::kShores) {
+    build.at({shore.x + 7.0f, 0.0f, -13.0f});
+    gauge(build);
   }
 
   markers.mesh = mesh;

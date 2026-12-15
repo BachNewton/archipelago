@@ -21,6 +21,18 @@
 [[vk::binding(5, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> slopesOut;
 // Per patch: the slopes squared and multiplied, for their spread once averaged.
 [[vk::binding(6, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> momentsOut;
+// Per patch: the foam on it, 0 to 1, in two pictures taking turns, each frame's from the other's.
+[[vk::binding(7, 0)]] [[vk::image_format("r16f")]] RWTexture2DArray<float> foamA;
+[[vk::binding(8, 0)]] [[vk::image_format("r16f")]] RWTexture2DArray<float> foamB;
+
+// One step of the waves: the time they're worked out for (usually the frame's; earlier ones while
+// the foam is grown afresh), which foam picture it writes, and how many seconds it moves foam on.
+struct WaveStep {
+    float time;
+    uint into;
+    float seconds;
+};
+[[vk::push_constant]] ConstantBuffer<WaveStep> waveStep;
 
 static const float kPi = 3.14159265;
 
@@ -88,7 +100,10 @@ float2 amplitude(uint2 point, uint patch) {
     float angle = atan2(k.x * way.y - k.y * way.x, dot(k, way));
     float density = jonswap(omega) * spreading(omega, angle) * slope / length_;
     float step = 2.0 * kPi / water.sizes[patch];
-    return gaussian(point, patch) * sqrt(density * step * step * 0.5);
+    // The surface is the real part of a sum in which each point's wave meets its opposite's: a
+    // quarter of the spectrum's share each, from two numbers of variance one, keeps its variance the
+    // spectrum's.
+    return gaussian(point, patch) * sqrt(density * step * step * 0.25);
 }
 
 [shader("compute")]
@@ -107,7 +122,7 @@ void evolveMain(uint3 id: SV_DispatchThreadID) {
     float2 k = wavenumberAt(id.xy, id.z);
     float length_ = length(k);
     float base = 2.0 * kPi / kWaveRepeat;
-    float phase = round(angularFrequency(length_) / base) * base * water.surface.y;
+    float phase = round(angularFrequency(length_) / base) * base * waveStep.time;
     float2 turn = float2(cos(phase), sin(phase));
     float2 h = times(s.xy, turn) + times(s.zw, float2(turn.x, -turn.y));
     float2 across = length_ > 0.0 ? k / length_ : 0.0;
@@ -181,4 +196,21 @@ void assembleMain(uint3 id: SV_DispatchThreadID) {
     displacementOut[id] = float4(moved.x, height, moved.y, movedXZ);
     slopesOut[id] = float4(slope, bunching);
     momentsOut[id] = float4(slope * slope, slope.x * slope.y, 0.0);
+}
+
+// Whitecaps: where this patch's surface is squeezed past breaking at a crest, foam is born; what
+// was there fades. It stays where it was born while the waves run on through it, so it trails
+// behind the crest that made it. (Moving it downwind as well meant resampling it between points
+// every frame, which blurred it into a haze.)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void foamMain(uint3 id: SV_DispatchThreadID) {
+    float4 moved = displacementOut[id];
+    float4 slopes = slopesOut[id];
+    float squeeze = (1.0 + slopes.z) * (1.0 + slopes.w) - moved.w * moved.w;
+    float breaking = saturate((water.foam.z - squeeze) / 0.12);
+    float before = waveStep.into == 0 ? foamB[id] : foamA[id];
+    float foam = max(before * exp(-waveStep.seconds / water.foam.y), breaking);
+    if (waveStep.into == 0) foamA[id] = foam;
+    else foamB[id] = foam;
 }

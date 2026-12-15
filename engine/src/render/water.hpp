@@ -52,7 +52,7 @@ class WaterRenderer {
   void createWavePipelines(std::span<const std::uint32_t> spirv);
   void destroyWavePipelines();
   void createWaves();
-  void recordWaves(VkCommandBuffer commands, std::uint32_t frame, bool newSpectrum);
+  void recordWaves(VkCommandBuffer commands, std::uint32_t frame, bool newSpectrum, float time, float seconds);
   void setHeightMap(std::uint32_t frame, VkImageView view);
 
   Gpu& gpu_;
@@ -81,7 +81,8 @@ class WaterRenderer {
   // working pictures, and the pictures drawn from, each with its smaller averaged copies.
   GpuImage spectrum_, fieldsA_, fieldsB_;
   GpuImage displacement_, slopes_, moments_;
-  std::array<VkImageView, 3> storeViews_{};  // the drawn-from pictures' full size alone, for writing
+  std::array<GpuImage, 2> foam_;  // taking turns: each frame's foam from the other's
+  std::array<VkImageView, 5> storeViews_{};  // the drawn-from pictures' full size alone, for writing: displacement, slopes, moments, foam
   VkSampler waveSampler_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout wavesLayout_ = VK_NULL_HANDLE;
   VkDescriptorPool wavesPool_ = VK_NULL_HANDLE;
@@ -91,6 +92,9 @@ class WaterRenderer {
              columnsPipeline_ = VK_NULL_HANDLE, assemblePipeline_ = VK_NULL_HANDLE;
   bool wavesStarted_ = false;    // the pictures have their layout
   glm::vec4 spectrumFor_{-1.0f};  // the wind (x, z) and fetch the spectrum was made for
+  VkPipeline foamPipeline_ = VK_NULL_HANDLE;
+  std::uint32_t newestFoam_ = 0;  // which foam picture holds the newest foam
+  float foamTime_ = -1.0f;        // the water's time the foam was last moved on to; below 0, none yet
 };
 
 }  // namespace archipelago::render
