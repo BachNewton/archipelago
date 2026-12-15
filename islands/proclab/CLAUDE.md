@@ -18,11 +18,19 @@ adding to how the world is generated, learning about the process along the way (
 - The land reaches as far as the air lets you see from wherever the camera is, so no edge shows
   from any height. The atmosphere's haze sets how far that is: near the ground, land can't be
   picked out past about 160 km; from high up, where the air is thinner, past roughly 300 km.
-- Level of detail is the lever for speed: how fine the land is near the camera and how quickly it
-  coarsens with distance, set in the debug menu, with each setting's cost counted. A frame rate
-  is a setting of the lever, chosen per GPU, rather than a target fixed ahead.
+- The land is a quadtree of square tiles around the camera, each the same 32 by 32 cells, from
+  256 m across (8 m cells) up to 524 km (16 km cells), the nine largest always under it. A tile
+  splits into four while the camera is within `land.detail` of its widths, once all four are made;
+  until then it shows itself. Skirts hang from every tile's edges, so where a finer tile meets a
+  coarser one no gap shows. Only the tiles in view are drawn, nearest first.
+- Level of detail is the lever for speed: `land.detail`, the "Land detail" slider in the debug
+  menu, with each setting's cost counted. Triangles grow with its square: at the ultrawide's size,
+  the opening view draws 0.45 million at 2, 1.4 million at 4 and 4.4 million at 8. A frame rate
+  is a setting of the lever, chosen per GPU, rather than a target fixed ahead. "Tint tiles by size"
+  (`land.tint_tiles`) colors each tile by its size, to see where the detail changes.
 - It opens on the same world every time, so versions can be compared; a key, or a controller
   button, makes a new random world. `world.seed` in the tuning picks one, so `--tune world.seed=N`
   shows any world headless.
-- `scripts/` holds input scripts for headless views: `new-world.txt` asks for a new world, and
-  `climb.txt` rises to about 9 km and looks down.
+- `scripts/` holds input scripts for headless views: `new-world.txt` asks for a new world,
+  `climb.txt` rises to about 9 km and looks down, `high.txt` rises as far and looks level, and
+  `flight.txt` flies over the opening view's mountains, for recording.

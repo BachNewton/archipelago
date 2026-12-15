@@ -1,0 +1,4 @@
+# Climbs from the opening view to about 9 km up, looking level, to see how far the land reaches.
+#   archipelago --island proclab --headless --frames 240 --script islands/proclab/scripts/high.txt --out out/high.png
+0.0   rise 1
+3.0   rise 0

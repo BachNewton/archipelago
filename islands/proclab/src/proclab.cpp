@@ -1,17 +1,17 @@
-// A demo of procedural generation: Earth-like land worked out from a seed, flown over under the
-// real sky, with a new world on demand.
+// A demo of procedural generation: endless Earth-like land worked out from a seed, flown over under
+// the real sky to as far as the air lets you see, with a new world on demand.
 
-#include "land.hpp"
+#include "landscape.hpp"
 
 #include <archipelago/engine/island.hpp>
 #include <archipelago/kits/fly_camera.hpp>
 #include <archipelago/kits/sky_clock.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <format>
-#include <future>
 #include <memory>
 #include <random>
 #include <string>
@@ -58,6 +58,8 @@ class ProcLab final : public Island {
     clock_.start(context, kPlace);
     Tuning& tuning = context.tuning();
     tuning.bind("world.seed", seed_);
+    tuning.bind("land.detail", detail_);
+    tuning.bind("land.tint_tiles", tintTiles_);
     tuning.bind("scrub.hours_per_second", scrubSpeed_);
 
     Input& input = context.input();
@@ -66,8 +68,11 @@ class ProcLab final : public Island {
     forward_ = input.addButton("clock_forward", {Key::RightBracket, ControllerButton::RightShoulder});
     pause_ = input.addButton("clock_pause", {Key::Space, ControllerButton::South});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
-    context.debug().section("World");
-    context.debug().button("New world", [this] { wantsNewWorld_ = true; });
+    DebugOptions& debug = context.debug();
+    debug.section("World");
+    debug.button("New world", [this] { wantsNewWorld_ = true; });
+    debug.slider("Land detail", detail_, 1.0f, 12.0f, 0.5f);
+    debug.toggle("Tint tiles by size", tintTiles_);
     panel_ = &context.ui().load(kPanel);
   }
 
@@ -77,28 +82,23 @@ class ProcLab final : public Island {
       context.quit();
       return;
     }
-    // The first world is made before the first frame is drawn, from the seed the tuning gives, and
-    // the camera set looking over it at its highest mountain.
-    if (!patch_) {
-      patch_ = Patch::generate(Terrain(static_cast<std::uint32_t>(seed_)));
+    // The first world, from the seed the tuning gives, with the camera looking over it at its
+    // highest mountain near the middle.
+    if (!land_) {
+      land_ = std::make_unique<Landscape>(static_cast<std::uint32_t>(seed_));
       overlook();
     }
+
     if (input.pressed(newWorld_)) wantsNewWorld_ = true;
-    if (!next_.valid()) {
+    if (!next_) {
       // A new world from a random seed, or from one typed into the tuning file.
-      std::uint32_t seed = static_cast<std::uint32_t>(seed_);
+      auto seed = static_cast<std::uint32_t>(seed_);
       if (wantsNewWorld_) {
         wantsNewWorld_ = false;
         std::random_device random;
         seed = random() % 1000000u;
       }
-      if (seed != patch_->seed()) next_ = std::async(std::launch::async, [seed] { return Patch::generate(Terrain(seed)); });
-    }
-    // A new world is made in the background and swapped in once it's ready; headless runs wait
-    // for it, so what they show doesn't depend on the machine's speed.
-    if (next_.valid() && (!context.realTime() || next_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
-      patch_ = next_.get();
-      seed_ = static_cast<float>(patch_->seed());
+      if (seed != land_->terrain().seed()) next_ = std::make_unique<Landscape>(seed);
     }
 
     if (input.pressed(pause_)) clock_.setRunning(!clock_.running());
@@ -108,19 +108,38 @@ class ProcLab final : public Island {
 
     // Flying, never into the ground.
     glm::vec3 at = camera_.position();
-    float ground = patch_->heightAt(at.x, at.z);
-    camera_.update(context, at.y - ground);
+    camera_.update(context, at.y - ground(at));
     at = camera_.position();
-    camera_.setPosition({at.x, std::max(at.y, patch_->heightAt(at.x, at.z) + kClearance), at.z});
+    camera_.setPosition({at.x, std::max(at.y, ground(at) + kClearance), at.z});
+    at = camera_.position();
 
-    at = camera_.position();
+    // The land for where the camera is now. A new world is made in the background while the old one
+    // shows, and swapped in once it has all its detail here. Headless runs wait for every tile, so
+    // what they show doesn't depend on the machine's speed.
+    detail_ = std::clamp(detail_, 1.0f, 12.0f);
+    auto bring = [&](Landscape& land) {
+      land.update(at, detail_);
+      while (!context.realTime() && !land.settled()) {
+        land.waitForWork();
+        land.update(at, detail_);
+      }
+    };
+    if (next_) {
+      bring(*next_);
+      if (next_->settled()) {
+        land_ = std::move(next_);
+        seed_ = static_cast<float>(land_->terrain().seed());
+      }
+    }
+    bring(*land_);
+
     float hour = clock_.hour();
     int whole = static_cast<int>(hour);
     int minutes = static_cast<int>((hour - static_cast<float>(whole)) * 60.0f);
-    panel_->setText("world", std::format("World {}", patch_->seed()));
+    panel_->setText("world", std::format("World {}", land_->terrain().seed()));
     panel_->setText("time", std::format("{:02}:{:02}, {}", whole, minutes, clock_.running() ? "clock running" : "clock stopped"));
-    panel_->setText("height", std::format("{:.0f} m above the sea, {:.0f} m above the ground", at.y, at.y - patch_->heightAt(at.x, at.z)));
-    panel_->setText("state", next_.valid() ? "Making a new world..." : "");
+    panel_->setText("height", std::format("{:.0f} m above the sea, {:.0f} m above the ground", at.y, at.y - ground(at)));
+    panel_->setText("state", next_ ? "Making a new world..." : "");
     panel_->setText("hint", input.lastDevice() == Device::Controller ? kControllerHint : kKeyboardHint);
   }
 
@@ -128,23 +147,63 @@ class ProcLab final : public Island {
   bool antiAliasing() const override { return false; }
 
   void draw(IslandContext& context, render::Scene& scene) override {
-    (void)context;
     camera_.place(scene.camera);
     scene.camera.nearPlane = 0.5f;
     scene.camera.farPlane = 2.0e7f;
     clock_.light(scene);
-    scene.models.push_back({patch_->mesh(), glm::mat4(1.0f), glm::vec3(Patch::kBrightest), render::Surface::Plain, matte_});
+
+    // Only the tiles in view, or partly in it: the view is taken as the cone around its corners.
+    glm::vec2 window = context.windowSize();
+    float aspect = window.y > 0.0f ? window.x / window.y : 16.0f / 9.0f;
+    float reach = std::atan(std::tan(scene.camera.verticalFov * 0.5f) * std::sqrt(1.0f + aspect * aspect));
+    glm::vec3 eye = scene.camera.position;
+    glm::vec3 forward = glm::normalize(scene.camera.target - eye);
+    for (const std::shared_ptr<const Tile>& tile : land_->shown()) {
+      float size = tile->key.size();
+      glm::vec2 corner = tile->key.corner();
+      glm::vec3 middle(corner.x + size * 0.5f, (tile->lowest + tile->highest) * 0.5f, corner.y + size * 0.5f);
+      float radius = 0.5f * std::sqrt(2.0f * size * size + (tile->highest - tile->lowest) * (tile->highest - tile->lowest));
+      glm::vec3 toward = middle - eye;
+      float distance = glm::length(toward);
+      if (distance > radius) {
+        float off = std::acos(std::clamp(glm::dot(toward / distance, forward), -1.0f, 1.0f));
+        if (off > reach + std::asin(radius / distance)) continue;
+      }
+      glm::mat4 place = glm::translate(glm::mat4(1.0f), glm::vec3(corner.x, 0.0f, corner.y));
+      glm::vec3 color(Tile::kBrightest);
+      if (tintTiles_) color *= tint(tile->key);
+      scene.models.push_back({tile->mesh, place, color, render::Surface::Plain, matte_});
+    }
   }
 
  private:
-  // Sets the camera a few kilometers from the highest mountain, high over the land, facing it.
+  float ground(glm::vec3 at) const { return land_->terrain().height(at.x, at.z); }
+
+  // A color for each tile size, from red for the finest round the hues, with a checker of lighter
+  // and darker tiles so neighbors of one size stand apart.
+  static glm::vec3 tint(TileKey key) {
+    static constexpr glm::vec3 kHues[] = {{1.0f, 0.3f, 0.3f}, {1.0f, 0.7f, 0.25f}, {0.9f, 1.0f, 0.3f}, {0.35f, 1.0f, 0.4f},
+                                          {0.3f, 0.9f, 1.0f}, {0.35f, 0.5f, 1.0f}, {0.8f, 0.4f, 1.0f}, {1.0f, 0.4f, 0.8f}};
+    glm::vec3 hue = kHues[key.level % std::size(kHues)] * 2.0f;
+    return (key.x + key.z) % 2 == 0 ? hue : hue * 0.6f;
+  }
+
+  // Sets the camera a few kilometers from the highest mountain within 10 km of the world's middle,
+  // high over the land, facing it.
   void overlook() {
-    glm::vec3 summit = patch_->summit();
+    const Terrain& terrain = land_->terrain();
+    glm::vec3 summit(0.0f, terrain.height(0.0f, 0.0f), 0.0f);
+    for (float z = -10000.0f; z <= 10000.0f; z += 200.0f) {
+      for (float x = -10000.0f; x <= 10000.0f; x += 200.0f) {
+        float h = terrain.height(x, z);
+        if (h > summit.y) summit = {x, h, z};
+      }
+    }
     glm::vec2 away = glm::vec2(summit.x, summit.z);
     away = glm::length(away) > 1.0f ? -glm::normalize(away) : glm::vec2(0.0f, 1.0f);
     glm::vec2 spot = glm::vec2(summit.x, summit.z) + away * 7000.0f;
     glm::vec3 eye(spot.x, 0.0f, spot.y);
-    eye.y = std::max(patch_->heightAt(eye.x, eye.z) + 600.0f, summit.y * 0.6f);
+    eye.y = std::max(terrain.height(eye.x, eye.z) + 600.0f, summit.y * 0.6f);
     camera_.setPosition(eye);
     camera_.face(summit - eye);
   }
@@ -153,15 +212,17 @@ class ProcLab final : public Island {
 
   kits::FlyCamera camera_;
   kits::SkyClock clock_;
-  std::shared_ptr<const Patch> patch_;
-  std::future<std::shared_ptr<const Patch>> next_;
+  std::unique_ptr<Landscape> land_;  // the world shown
+  std::unique_ptr<Landscape> next_;  // a new world being made, until it's ready to show
   std::shared_ptr<const render::Material> matte_ = std::make_shared<render::Material>(render::Material{.roughness = 0.95f});
   ui::Document* panel_ = nullptr;
   bool wantsNewWorld_ = false;
+  bool tintTiles_ = false;
   ButtonAction newWorld_{}, back_{}, forward_{}, pause_{}, quit_{};
 
   // Tuning: defaults, until tuning.toml says otherwise.
   float seed_ = 1.0f;
+  float detail_ = 4.0f;
   float scrubSpeed_ = 2.0f;
 };
 

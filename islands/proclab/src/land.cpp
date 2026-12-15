@@ -1,8 +1,9 @@
 #include "land.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <thread>
+#include <limits>
 
 namespace archipelago::proclab {
 namespace {
@@ -140,77 +141,84 @@ glm::vec3 Terrain::color(float x, float z, float height, float up) const {
   return glm::mix(color, kSnow, snow);
 }
 
-std::shared_ptr<const Patch> Patch::generate(const Terrain& terrain) {
-  auto patch = std::make_shared<Patch>();
-  patch->seed_ = terrain.seed();
-  constexpr float kStep = kSize / static_cast<float>(kPoints - 1);
-  constexpr float kCorner = -kSize * 0.5f;
-  patch->heights_.resize(static_cast<std::size_t>(kPoints) * kPoints);
+float TileKey::size() const { return Tile::kFinestCell * static_cast<float>(Tile::kCells) * std::ldexp(1.0f, level); }
+
+std::size_t TileKeyHash::operator()(const TileKey& key) const {
+  std::uint64_t h = static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.x)) * 0x9E3779B97F4A7C15ull;
+  h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.z)) * 0xC2B2AE3D27D4EB4Full + (h >> 29);
+  h ^= static_cast<std::uint64_t>(key.level) * 0x165667B19E3779F9ull + (h >> 32);
+  return static_cast<std::size_t>(h);
+}
+
+std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
+  constexpr int kPoints = kCells + 1;
+  // Heights with a ring of points beyond the tile, so normals at its edges come out as its
+  // neighbors' do.
+  constexpr int kRing = kPoints + 2;
+  float size = key.size();
+  float cell = size / static_cast<float>(kCells);
+  glm::vec2 corner = key.corner();
+  std::array<float, kRing * kRing> heights;
+  for (int j = 0; j < kRing; ++j) {
+    for (int i = 0; i < kRing; ++i) {
+      heights[j * kRing + i] = terrain.height(corner.x + static_cast<float>(i - 1) * cell, corner.y + static_cast<float>(j - 1) * cell);
+    }
+  }
+  auto at = [&](int i, int j) { return heights[(j + 1) * kRing + (i + 1)]; };
+
+  auto tile = std::make_shared<Tile>();
+  tile->key = key;
+  tile->lowest = std::numeric_limits<float>::max();
+  tile->highest = std::numeric_limits<float>::lowest();
   auto mesh = std::make_shared<render::Mesh>();
-  mesh->vertices.resize(patch->heights_.size());
-  mesh->colors.resize(patch->heights_.size());
-
-  // Rows go to every core in turn: first the heights, then everything that needs neighbors'.
-  auto onEveryCore = [](auto work) {
-    unsigned cores = std::max(1u, std::thread::hardware_concurrency());
-    std::vector<std::jthread> threads;
-    for (unsigned core = 0; core < cores; ++core) {
-      threads.emplace_back([&, core] {
-        for (std::uint32_t row = core; row < kPoints; row += cores) work(row);
-      });
+  mesh->vertices.reserve(kPoints * kPoints + 4 * kCells);
+  mesh->colors.reserve(mesh->vertices.capacity());
+  for (int j = 0; j < kPoints; ++j) {
+    for (int i = 0; i < kPoints; ++i) {
+      float h = at(i, j);
+      tile->lowest = std::min(tile->lowest, h);
+      tile->highest = std::max(tile->highest, h);
+      glm::vec3 normal = glm::normalize(glm::vec3(at(i - 1, j) - at(i + 1, j), 2.0f * cell, at(i, j - 1) - at(i, j + 1)));
+      glm::vec2 local(static_cast<float>(i) * cell, static_cast<float>(j) * cell);
+      mesh->vertices.push_back({{local.x, h, local.y}, normal, corner + local});
+      glm::vec3 color = glm::clamp(terrain.color(corner.x + local.x, corner.y + local.y, h, normal.y) / kBrightest, 0.0f, 1.0f);
+      mesh->colors.push_back(glm::u8vec4(glm::u8vec3(color * 255.0f + 0.5f), 255));
     }
-  };
-  onEveryCore([&](std::uint32_t row) {
-    float z = kCorner + static_cast<float>(row) * kStep;
-    for (std::uint32_t column = 0; column < kPoints; ++column) {
-      float x = kCorner + static_cast<float>(column) * kStep;
-      patch->heights_[row * kPoints + column] = terrain.height(x, z);
-    }
-  });
-  auto at = [&](std::int64_t column, std::int64_t row) {
-    column = std::clamp<std::int64_t>(column, 0, kPoints - 1);
-    row = std::clamp<std::int64_t>(row, 0, kPoints - 1);
-    return patch->heights_[static_cast<std::size_t>(row * kPoints + column)];
-  };
-  onEveryCore([&](std::uint32_t row) {
-    float z = kCorner + static_cast<float>(row) * kStep;
-    for (std::uint32_t column = 0; column < kPoints; ++column) {
-      float x = kCorner + static_cast<float>(column) * kStep;
-      float h = at(column, row);
-      glm::vec3 normal = glm::normalize(
-          glm::vec3(at(column - 1, row) - at(column + 1, row), 2.0f * kStep, at(column, row - 1) - at(column, row + 1)));
-      std::size_t i = static_cast<std::size_t>(row) * kPoints + column;
-      mesh->vertices[i] = {{x, h, z}, normal, {x, z}};
-      glm::vec3 color = glm::clamp(terrain.color(x, z, h, normal.y) / kBrightest, 0.0f, 1.0f) * 255.0f + 0.5f;
-      mesh->colors[i] = glm::u8vec4(glm::u8vec3(color), 255);
-    }
-  });
-
-  mesh->indices.reserve(static_cast<std::size_t>(kPoints - 1) * (kPoints - 1) * 6);
-  for (std::uint32_t row = 0; row + 1 < kPoints; ++row) {
-    for (std::uint32_t column = 0; column + 1 < kPoints; ++column) {
-      std::uint32_t a = row * kPoints + column, b = a + 1, c = a + kPoints, d = c + 1;
-      // Counter-clockwise seen from above, with +z toward the viewer's bottom.
+  }
+  mesh->indices.reserve(kCells * kCells * 6 + 4 * kCells * 12);
+  for (int j = 0; j < kCells; ++j) {
+    for (int i = 0; i < kCells; ++i) {
+      auto a = static_cast<std::uint32_t>(j * kPoints + i), b = a + 1, c = a + kPoints, d = c + 1;
+      // Counter-clockwise seen from above.
       mesh->indices.insert(mesh->indices.end(), {a, c, b, b, c, d});
     }
   }
-  auto highest = std::max_element(patch->heights_.begin(), patch->heights_.end());
-  auto index = static_cast<std::uint32_t>(highest - patch->heights_.begin());
-  patch->summit_ = {kCorner + static_cast<float>(index % kPoints) * kStep, *highest,
-                    kCorner + static_cast<float>(index / kPoints) * kStep};
-  patch->mesh_ = std::move(mesh);
-  return patch;
-}
 
-float Patch::heightAt(float x, float z) const {
-  constexpr float kStep = kSize / static_cast<float>(kPoints - 1);
-  float u = (x + kSize * 0.5f) / kStep, v = (z + kSize * 0.5f) / kStep;
-  if (u < 0.0f || v < 0.0f || u > static_cast<float>(kPoints - 1) || v > static_cast<float>(kPoints - 1)) return 0.0f;
-  auto column = std::min(static_cast<std::uint32_t>(u), kPoints - 2), row = std::min(static_cast<std::uint32_t>(v), kPoints - 2);
-  float fu = u - static_cast<float>(column), fv = v - static_cast<float>(row);
-  const float* line = &heights_[static_cast<std::size_t>(row) * kPoints + column];
-  float near = glm::mix(line[0], line[1], fu), far = glm::mix(line[kPoints], line[kPoints + 1], fu);
-  return glm::mix(near, far, fv);
+  // A skirt hangs from every edge, a cell and a half deep, so where this tile meets a finer or
+  // coarser neighbor, whose edge follows the land more or less closely, no gap shows between them.
+  // Its sides face both ways, since a gap can be seen from either.
+  float depth = cell * 1.5f;
+  std::array<std::uint32_t, 4 * kCells> rim;
+  for (int n = 0; n < kCells; ++n) {
+    rim[n] = static_cast<std::uint32_t>(n);                                          // along z = 0
+    rim[kCells + n] = static_cast<std::uint32_t>(n * kPoints + kCells);              // along x = far
+    rim[2 * kCells + n] = static_cast<std::uint32_t>(kCells * kPoints + kCells - n);  // along z = far
+    rim[3 * kCells + n] = static_cast<std::uint32_t>((kCells - n) * kPoints);         // along x = 0
+  }
+  auto first = static_cast<std::uint32_t>(mesh->vertices.size());
+  for (std::uint32_t top : rim) {
+    render::Mesh::Vertex hanging = mesh->vertices[top];
+    hanging.position.y -= depth;
+    mesh->vertices.push_back(hanging);
+    mesh->colors.push_back(mesh->colors[top]);
+  }
+  for (std::uint32_t n = 0; n < rim.size(); ++n) {
+    std::uint32_t next = (n + 1) % rim.size();
+    std::uint32_t a = rim[n], b = rim[next], c = first + n, d = first + next;
+    mesh->indices.insert(mesh->indices.end(), {a, b, c, b, d, c, a, c, b, b, c, d});
+  }
+  tile->mesh = std::move(mesh);
+  return tile;
 }
 
 }  // namespace archipelago::proclab

@@ -3,6 +3,12 @@
 [world]
 seed = 1                  # the world it opens on: the same seed always makes the same world
 
+[land]
+# How finely the land is made at every distance: a tile splits into four finer ones while the
+# camera is within this many of its widths. More detail costs more triangles and more tiles to make.
+detail = 4.0
+tint_tiles = false        # each tile tinted by its size, to see where the detail changes
+
 [camera]
 mouse_turn = 0.004        # radians per pixel the mouse moves
 key_turn_speed = 1.5      # radians a second, from the keys

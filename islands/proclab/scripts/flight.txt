@@ -1,0 +1,6 @@
+# Climbs to about 1.7 km over the ground, then flies over the mountains for the rest of ten seconds,
+# for seeing tiles change as they near.
+#   archipelago --island proclab --headless --frames 1 --record 10 --script islands/proclab/scripts/flight.txt --out out/flight.mp4
+0.0   rise 1
+0.8   rise 0
+0.8   fly 0 1

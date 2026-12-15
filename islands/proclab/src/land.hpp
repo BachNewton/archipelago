@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <vector>
 
 namespace archipelago::proclab {
 
@@ -26,31 +25,38 @@ class Terrain {
   std::uint32_t seed_;
 };
 
-// A square of the land, centered on the origin, sampled on a grid and made into a mesh to draw.
-class Patch {
- public:
-  static constexpr float kSize = 20000.0f;        // meters along each side
-  static constexpr std::uint32_t kPoints = 1001;  // grid points along each side: one every 20 m
+// Which square of land a tile covers: at level 0 the smallest, each level up twice as wide, and
+// x and z counting tiles of that level from the world's origin.
+struct TileKey {
+  int level = 0;
+  int x = 0;
+  int z = 0;
+
+  bool operator==(const TileKey&) const = default;
+  float size() const;    // meters along each side
+  glm::vec2 corner() const { return glm::vec2(static_cast<float>(x), static_cast<float>(z)) * size(); }
+  TileKey child(int i) const { return {level - 1, x * 2 + (i & 1), z * 2 + (i >> 1)}; }
+};
+
+struct TileKeyHash {
+  std::size_t operator()(const TileKey& key) const;
+};
+
+// A square of the land, the same grid of cells at every level, so finer tiles are smaller ones.
+struct Tile {
+  static constexpr int kCells = 32;           // cells along each side
+  static constexpr float kFinestCell = 8.0f;  // meters across a level-0 tile's cells
   // The mesh's colors are shares of this, the brightest the land gets (snow's), so they keep their
   // darkest steps in 8 bits: the model's color gives it back.
   static constexpr float kBrightest = 0.8f;
 
-  // Works the patch out from the terrain, on every core: it takes a moment, so call it away from
-  // the frame.
-  static std::shared_ptr<const Patch> generate(const Terrain& terrain);
+  TileKey key;
+  std::shared_ptr<const render::Mesh> mesh;  // in meters from the tile's corner, at height 0
+  float lowest = 0.0f, highest = 0.0f;        // its land's height range
 
-  // The ground's height under a point, between the grid's points; 0 off the patch.
-  float heightAt(float x, float z) const;
-  // The highest point on the patch.
-  glm::vec3 summit() const { return summit_; }
-  std::shared_ptr<const render::Mesh> mesh() const { return mesh_; }
-  std::uint32_t seed() const { return seed_; }
-
- private:
-  std::uint32_t seed_ = 0;
-  std::vector<float> heights_;  // kPoints × kPoints, in rows along x, row by row along z
-  glm::vec3 summit_{0.0f};
-  std::shared_ptr<const render::Mesh> mesh_;
+  // Works the tile out from the terrain, alone: each tile is made from the formula, never from
+  // its neighbors, so any can be made on any thread at any time.
+  static std::shared_ptr<const Tile> make(const Terrain& terrain, TileKey key);
 };
 
 }  // namespace archipelago::proclab
