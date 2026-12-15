@@ -49,10 +49,17 @@ float depthAt(float2 xz) {
 // half its length, and dies away into the shallows.
 float shoaling(float depth, float wavenumber) { return saturate(depth * wavenumber / 3.14159 * 1.4); }
 
+// The surface is shaded where it is in the part of each pixel it covers (centroid), not at the
+// pixel's own middle: on the horizon that can lie past the water's far edge, where the position
+// worked out from the triangle runs off past the horizon and behind the camera, drawing a dark
+// line. How fast the position changes across pixels is measured at their middles, where
+// neighbors are evenly spaced: measured at the covered parts, it varies from pixel to pixel
+// wherever the surface's tiny far triangles meet, and the finest waves stop fading out.
 struct VertexOutput {
     float4 position : SV_Position;
-    float3 world : WORLD;     // where the surface is, moved by the waves
-    float2 rest : REST;       // where it would be, still: the waves are worked out from there
+    centroid float3 world : WORLD;  // where the surface is, moved by the waves
+    centroid float2 rest : REST;    // where it would be, still: the waves are worked out from there
+    float2 spacing : SPACING;       // the same, at the pixel's middle, for how much a pixel spans
 };
 
 [shader("vertex")]
@@ -76,6 +83,7 @@ VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
                     + frame.viewProjection[2] * world.z + frame.viewProjection[3];
     output.world = world;
     output.rest = rest;
+    output.spacing = rest;
     return output;
 }
 
@@ -120,7 +128,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     // The surface's slope, from every wave at once. Waves too fine for the pixel to show fade out,
     // their slope going into how rough the surface looks instead, so the far water doesn't shimmer
     // and its glints spread wide, as they do on real water seen from afar.
-    float footprint = max(length(fwidth(input.rest)), 1e-4);
+    float footprint = max(length(fwidth(input.spacing)), 1e-4);
     float2 slope = 0.0;
     float sharpening = 0.0;
     float unresolved = 0.0;

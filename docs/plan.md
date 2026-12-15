@@ -26,17 +26,7 @@ Phases, each ending in something to see:
 
 10. **Sky Lab.** A plain grey floor under the open sky, its clock run by hand: the sky, the sun,
     haze and exposure, at every hour, dawn and dusk especially.
-11. **Cloud Lab.** Volumetric clouds over the same floor and sky: fair-weather cumulus with lit
-    tops and shaded bases, light scattering through their edges, thin wisps higher up, drifting
-    and changing through the day, lit by the same sun and casting shadows on the ground. Heavy on
-    the GPU, so they come with a cheaper form for the iGPU.
-12. **Rock Lab.** The shore's land on its own, on dry ground under a sun that moves, seen close and
-    far: granite, pink near the water and lichen-grey above, cracked into slabs; gravel; boulders;
-    and its plants: Scots pines on the higher rock, junipers and scrub in sheltered spots, grass in
-    the cracks, wildflowers. Its shapes and materials move out of Skerry into a rock kit for rock
-    in general, its materials, coloring, cracks and boulders, which Skerry builds its shore from and
-    Asteroid its asteroid. Poly Haven's plant models come as glTF, so glTF joins the engine here.
-13. **Water Lab.** Water any island can use, from a backdrop in a game that needs the frame to
+11. **Water Lab.** Water any island can use, from a backdrop in a game that needs the frame to
     water as the subject, where beauty is worth the frame rate. The target is the Baltic near
     Helsinki: brackish, with hardly any tide and no swell; short wind waves, often a confused sea
     where waves cross from several directions; no surf, and whitecaps that spill over in strong
@@ -65,6 +55,16 @@ Phases, each ending in something to see:
       the choices rather than being bars to chase.
     - The views to compare from are chosen once the owner has seen the lab.
     - Not in it: going under the water, boats and wakes, floating things, and flowing water.
+12. **Cloud Lab.** Volumetric clouds over the same floor and sky: fair-weather cumulus with lit
+    tops and shaded bases, light scattering through their edges, thin wisps higher up, drifting
+    and changing through the day, lit by the same sun and casting shadows on the ground. Heavy on
+    the GPU, so they come with a cheaper form for the iGPU.
+13. **Rock Lab.** The shore's land on its own, on dry ground under a sun that moves, seen close and
+    far: granite, pink near the water and lichen-grey above, cracked into slabs; gravel; boulders;
+    and its plants: Scots pines on the higher rock, junipers and scrub in sheltered spots, grass in
+    the cracks, wildflowers. Its shapes and materials move out of Skerry into a rock kit for rock
+    in general, its materials, coloring, cracks and boulders, which Skerry builds its shore from and
+    Asteroid its asteroid. Poly Haven's plant models come as glTF, so glTF joins the engine here.
 14. **Skerry, together.** The approved sky, clouds, land and water in one place, with forest on
     the distant islands.
 15. **Graphics toggles.** As decided above, and 30 FPS on the iGPU at the slowest frames.

@@ -1,0 +1,32 @@
+# Water Lab
+
+A demo: water on its own against plain test shores, for getting the engine's water right before
+Skerry puts it together with sky, clouds and land. The owner chose to develop Skerry's water in a
+lab of its own; `docs/plan.md` has its goals (phase 11): water any island can use, its target
+the Baltic near Helsinki, every feature a graphics toggle with its cost counted.
+
+- The place, date and sky are Skerry's and Sky Lab's: off Helsinki, 25 August, through the sky
+  clock kit, the coast facing the open sea to the southwest (`place.sea_azimuth`) so the sun sets
+  over the water. It opens at 17:30, the sun low over the sea.
+- One straight coast along x, the sea toward -z, with five test shores side by side, each about 50
+  m wide and blending into the next: a gentle slope (1 in 12), a rock slab (17°), a rock face (a
+  4 m wall into 8 m of water), a shelf 60 cm under ending 18 m out in a drop-off, and boulders in
+  the shallows. They're plain grey, untextured, Sky Lab's floor grey: flat planes, and boulders
+  that are smooth ovals. The owner wants nothing here to look like an attempt at rock: how land
+  looks is Rock Lab's, and here only the water where it meets land is judged. The coast and seabed run on to
+  the horizon both ways, as Sky Lab's floor does, so nothing ends in view.
+- Nautical markers stand in the water as on the Gulf (IALA region A): a red port and a green
+  starboard spar as a channel's gate, the four cardinal marks in black and yellow, and a round
+  yellow buoy with an X. They stand fixed, as taut lines hold them with no swell here, and test
+  reflection, a post seen bent through the water, and water meeting an object.
+- The camera flies anywhere (the fly camera kit), kept above the ground and the water, so every
+  shore can be seen from any height and angle. 1 to 5 (D-pad left and right) fly it to a view of
+  each shore from over the water; which views to compare from is decided once the owner has seen
+  the lab.
+- The clock and the wind are set by hand, with sliders under the panel at the top left, out of the
+  way of the water: [ and ] (LB and RB) for the clock; - and = (D-pad down and up) for the wind's
+  speed, from calm to 32 m/s, named on the Beaufort scale; and , and . (X and Y) for the compass
+  direction it blows from, which opens off the sea, a little off straight in. The waves move
+  whether the clock runs or not.
+- Anti-aliasing stays on: the markers and boulders have edges it smooths.
+- The water is judged here alone: Skerry isn't used to compare or evaluate it while the lab runs.

@@ -134,12 +134,15 @@ WaterRenderer::WaterRenderer(Gpu& gpu, VkDescriptorSetLayout frameLayout, Target
   }
 
   // The rings: a point in the middle, then rings 20 cm apart out to 12 meters, then each 5% further
-  // out than the one before, to 6 kilometers. Each ring has the same number of points, so its
-  // triangles grow with distance as they shrink on screen.
+  // out than the one before, to 6 kilometers, where the waves are far below a pixel, then each 15%
+  // further out to 10,000 kilometers, so the water reaches the horizon from any height with no
+  // edge for the sky to show under. Each ring has the same number of points, so its triangles
+  // grow with distance as they shrink on screen.
   std::vector<glm::vec2> points{{0.0f, 0.0f}};
   std::vector<float> radii;
   for (float r = 0.2f; r < 12.0f; r += 0.2f) radii.push_back(r);
   for (float r = 12.0f; r < 6000.0f; r *= 1.05f) radii.push_back(r);
+  for (float r = 6000.0f; r < 1.15e7f; r *= 1.15f) radii.push_back(r);
   constexpr std::uint32_t kAround = 192;
   for (float r : radii) {
     for (std::uint32_t a = 0; a < kAround; ++a) {

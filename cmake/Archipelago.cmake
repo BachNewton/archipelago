@@ -72,16 +72,22 @@ endfunction()
 # or archipelago_add_kit:
 #
 #   archipelago_use_kits(orbit_camera sky_clock)
+#
+# A kit built on another passes it on to whoever uses it, since its own header may name it.
 function(archipelago_use_kits)
   get_property(target DIRECTORY PROPERTY ARCHIPELAGO_TARGET)
   if(NOT target)
     message(FATAL_ERROR "archipelago_use_kits comes after archipelago_add_island or archipelago_add_kit.")
   endif()
+  set(scope PRIVATE)
+  if(target MATCHES "^archipelago_kit_")
+    set(scope PUBLIC)
+  endif()
   foreach(kit IN LISTS ARGN)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/kits/${kit}/CMakeLists.txt")
       message(FATAL_ERROR "${target} uses the kit '${kit}', but kits/${kit}/ does not exist.")
     endif()
-    target_link_libraries(${target} PRIVATE archipelago_kit_${kit})
+    target_link_libraries(${target} ${scope} archipelago_kit_${kit})
   endforeach()
 endfunction()
 

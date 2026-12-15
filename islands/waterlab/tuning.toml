@@ -1,0 +1,34 @@
+# Water Lab's tuning values. Saving this file changes them in the running app.
+
+[camera]
+mouse_turn = 0.004        # radians per pixel the mouse moves
+key_turn_speed = 1.5      # radians a second, from the keys
+stick_turn_speed = 2.0    # radians a second, from a stick at full tilt
+fly_speed = 3.0           # meters a second near the water
+fly_speed_height = 0.8    # meters a second more for each meter of height
+fly_fast = 4.0            # times faster with Shift held
+
+[clock]
+year = 2026
+month = 8
+day = 25
+start_hour = 17.5       # local time (EEST) when the island opens: the sun low over the sea
+day_minutes = 20.0      # real minutes a whole day takes
+
+[scrub]
+hours_per_second = 2.0  # how fast holding a scrub key runs the clock
+
+[place]
+sea_azimuth = 240.0     # degrees from north toward east that the coast faces the open sea
+
+[water]
+# The Gulf's: per meter, how much of each color the water absorbs, and how much it scatters.
+absorption = [0.5, 0.18, 0.22]
+scattering = [0.008, 0.012, 0.014]
+wind_speed = 5.0        # meters a second, when the island opens
+wind_from = 255.0       # compass degrees the wind blows from, when the island opens: off the sea
+wind_change = 4.0       # meters a second, each second a wind key is held
+wind_turn = 45.0        # degrees, each second a wind-turning key is held
+
+[ground]
+color = [0.18, 0.18, 0.18]   # linear RGB: Sky Lab's neutral grey
