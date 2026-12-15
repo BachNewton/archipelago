@@ -31,11 +31,15 @@ constexpr const char* kDocument = R"(
 <head>
 <style>
 body { width: 100%; height: 100%; color: #e8edf2; }
-#panel { position: absolute; left: 3%; top: 4%; width: 520dp; padding: 24dp 28dp; }
+#panel { position: absolute; left: 3%; top: 4%; padding: 24dp 28dp; }
 #heading { display: flex; flex-direction: row; align-items: center; margin-bottom: 20dp; }
 #logo { width: 72dp; height: 72dp; margin-right: 18dp; flex-shrink: 0; }
 #title { font-size: 34dp; font-weight: bold; color: #ffffff; }
 .kind { font-size: 13dp; font-weight: bold; color: #8fb8e0; margin-top: 14dp; margin-bottom: 6dp; }
+#islands { display: flex; flex-direction: row; }
+.group { margin-right: 36dp; }
+.columns { display: flex; flex-direction: row; }
+.column { width: 340dp; margin-right: 8dp; }
 .island { font-size: 20dp; padding: 8dp 12dp; margin-bottom: 4dp; color: #c8d2dc; }
 .island.selected { background-color: #2b5d8f; color: #ffffff; }
 #credits { font-size: 16dp; margin-top: 14dp; }
@@ -158,6 +162,9 @@ std::string noticeMarkup(std::string_view text) {
   return out;
 }
 
+// The most islands one column holds before its group spills into another.
+constexpr std::size_t kRowsAtMost = 5;
+
 // How long to stay visible waiting for a started island's window to take the front.
 constexpr float kHideAfterSeconds = 5.0f;
 
@@ -167,6 +174,8 @@ class Launcher final : public App {
     Input& input = context.input();
     up_ = input.addButton("up", {Key::Up, Key::W, ControllerButton::DpadUp});
     down_ = input.addButton("down", {Key::Down, Key::S, ControllerButton::DpadDown});
+    left_ = input.addButton("left", {Key::Left, Key::A, ControllerButton::DpadLeft});
+    right_ = input.addButton("right", {Key::Right, Key::D, ControllerButton::DpadRight});
     select_ = input.addButton("select", {Key::Enter, Key::Space, ControllerButton::South});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
     update_ = input.addButton("update", {Key::U, ControllerButton::North});
@@ -180,17 +189,29 @@ class Launcher final : public App {
     document_->setText("byline", std::format("by {} · version {}", build::studio(), build::version()));
     if (gSettings.checkForUpdates && !build::updates().empty()) updates_ = std::make_unique<Updates>(std::string(build::updates()));
     document_->setText("title", build::name());
-    // Grouped by kind, islands first; each group keeps the build's order.
+    // Grouped by kind, side by side, games first; each group keeps the build's order, down its
+    // columns, as few as hold it in kRowsAtMost rows, and as evenly filled as they can be.
     std::string islands;
     for (auto [kind, heading] : {std::pair{IslandKind::Game, "Games"}, {IslandKind::Demo, "Demos"}, {IslandKind::Tool, "Tools"}}) {
-      bool headed = false;
+      std::vector<std::size_t> group;
       for (std::size_t i = 0; i < build::islands().size(); ++i) {
-        if (build::islands()[i].info.kind != kind) continue;
-        if (!headed) islands += std::format("<div class=\"kind\">{}</div>", heading);
-        headed = true;
-        islands += std::format("<div class=\"island\" id=\"island-{}\">{}</div>", i, build::islands()[i].info.name);
-        order_.push_back(i);
+        if (build::islands()[i].info.kind == kind) group.push_back(i);
       }
+      if (group.empty()) continue;
+      std::size_t count = (group.size() + kRowsAtMost - 1) / kRowsAtMost;
+      std::size_t rows = (group.size() + count - 1) / count;
+      islands += std::format("<div class=\"group\"><div class=\"kind\">{}</div><div class=\"columns\">", heading);
+      for (std::size_t first = 0; first < group.size(); first += rows) {
+        std::vector<std::size_t>& column = columns_.emplace_back();
+        islands += "<div class=\"column\">";
+        for (std::size_t i = first; i < std::min(first + rows, group.size()); ++i) {
+          islands += std::format("<div class=\"island\" id=\"island-{}\">{}</div>", group[i], build::islands()[group[i]].info.name);
+          column.push_back(group[i]);
+          order_.push_back(group[i]);
+        }
+        islands += "</div>";
+      }
+      islands += "</div></div>";
     }
     document_->setMarkup("islands", islands);
     order_.push_back(kCreditsItem);
@@ -251,10 +272,13 @@ class Launcher final : public App {
       context.quit();
       return;
     }
-    // Up and down move through the islands in the order shown.
+    // Up and down move through the islands in the order shown, column after column; left and right
+    // move to the next column over, at the same row or the nearest below it.
     std::size_t place = static_cast<std::size_t>(std::ranges::find(order_, selected_) - order_.begin());
     if (input.pressed(up_)) select(order_[(place + order_.size() - 1) % order_.size()]);
     if (input.pressed(down_)) select(order_[(place + 1) % order_.size()]);
+    if (input.pressed(left_)) besideColumn(columns_.size() - 1);
+    if (input.pressed(right_)) besideColumn(1);
     for (const std::string& id : document_->takeHovers()) {
       if (auto index = itemIndex(id)) select(*index);
     }
@@ -273,7 +297,19 @@ class Launcher final : public App {
     const char* action = selected_ == kCreditsItem ? "open" : "play";
     document_->setText("hint", input.lastDevice() == Device::Controller
                                    ? std::format("D-pad: choose · A: {} · Back: quit", action)
-                                   : std::format("↑↓ or mouse: choose · Enter or click: {} · Esc: quit", action));
+                                   : std::format("Arrows or mouse: choose · Enter or click: {} · Esc: quit", action));
+  }
+
+  // Selects the island in the column `step` columns along, wrapping round, at the selected one's row,
+  // or the last in a shorter column. From the credits, it does nothing.
+  void besideColumn(std::size_t step) {
+    for (std::size_t c = 0; c < columns_.size(); ++c) {
+      auto at = std::ranges::find(columns_[c], selected_);
+      if (at == columns_[c].end()) continue;
+      const std::vector<std::size_t>& next = columns_[(c + step) % columns_.size()];
+      select(next[std::min(static_cast<std::size_t>(at - columns_[c].begin()), next.size() - 1)]);
+      return;
+    }
   }
 
  private:
@@ -497,12 +533,13 @@ class Launcher final : public App {
 
   ui::Document* document_ = nullptr;
   ui::Document* credits_ = nullptr;
-  ButtonAction up_{}, down_{}, select_{}, quit_{}, update_{}, back_{}, pageUp_{}, pageDown_{};
+  ButtonAction up_{}, down_{}, left_{}, right_{}, select_{}, quit_{}, update_{}, back_{}, pageUp_{}, pageDown_{};
   Axis2DAction scroll_{};
   std::vector<credits::Entry> entries_;
   std::size_t credit_ = 0;  // the entry shown on the credits page
   bool onCredits_ = false;
   std::unique_ptr<Updates> updates_;
+  std::vector<std::vector<std::size_t>> columns_;  // the islands' indices, column by column, as shown
   std::vector<std::size_t> order_;  // the home screen's items in the order shown: islands' indices, then kCreditsItem
   std::size_t selected_ = 0;
   std::size_t running_ = 0;

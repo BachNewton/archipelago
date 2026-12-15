@@ -3,6 +3,10 @@
 The app: the launcher, and the entry point that runs an island on its own.
 
 - The launcher is a plain interface (an `App`): no 3D scene, physics or debug tools.
+- The home screen lists the islands grouped by kind, the groups side by side, each under its
+  heading in as few columns of at most five as hold it, filled evenly, so the list fits a short
+  window. Up and down go through them in order, column after column; left and right go to the
+  next column over.
 - Starting an island must bring it to the front, and quitting one must bring the launcher
   back to the front. Windows only lets the program in front pass the front on, so the
   launcher hands it to the island it starts and hides once the island has focus, and the
