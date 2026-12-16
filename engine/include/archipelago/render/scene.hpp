@@ -173,6 +173,7 @@ struct Water {
   // other directions: absorbing blue and scattering more makes the murky green-brown of the Baltic.
   glm::vec3 absorption{0.45f, 0.12f, 0.3f};
   glm::vec3 scattering{0.25f, 0.3f, 0.25f};
+  float crestLight = 1.0f;  // how brightly the sun shines through thin crests, with it behind them
   // Whitecaps: foam where the sea's main crests break, persisting, spreading and fading behind them.
   struct Whitecaps {
     float amount = 1.0f;  // times the share of the sea real whitecaps cover at this wind (Monahan's)

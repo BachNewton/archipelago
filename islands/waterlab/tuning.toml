@@ -30,6 +30,7 @@ wind_from = 255.0       # compass degrees the wind blows from, when the island o
 wind_change = 4.0       # meters a second, each second a wind key is held
 wind_turn = 45.0        # degrees, each second a wind-turning key is held
 fetch_km = 30.0         # km of open water the wind has crossed, when the island opens
+crest_light = 4.0        # how brightly the sun shines through thin crests, 1 for the realistic look
 
 [whitecaps]
 amount = 3.0            # times the share of the sea real whitecaps cover at the wind

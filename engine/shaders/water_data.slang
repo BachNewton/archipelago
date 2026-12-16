@@ -25,7 +25,7 @@ struct WaterData {
     float4 peak;        // x: the spectrum's peak, radians a second; y: its strength (JONSWAP's alpha); z: the peak's wavenumber; w: the waves' height (Water::waveHeight)
     float4 gusts;       // x: how much gusts vary the shorter waves, 0 to 1; y: the gusts' size, meters; z: how fast they drift, meters a second; w: the slopes too fine for any patch, their variance
     float4 foam;        // x: which foam picture holds the newest foam, 0 or 1; y: seconds foam takes to fade to a third; z: the squeeze (Jacobian) below which a crest breaks, for this wind; w: how fast foam spreads, meters a second
-    float4 foamLook;    // x: the share of light foam sends back; y: how brightly the bubbles under it glow; z: how far foam is drawn out in streaks along the wind, 0 to 1
+    float4 foamLook;    // x: the share of light foam sends back; y: how brightly the bubbles under it glow; z: how far foam is drawn out in streaks along the wind, 0 to 1; w: how brightly the sun shines through thin crests
     float4 foamGlow;    // rgb: the bubbles' glow's color
 };
 

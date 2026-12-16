@@ -660,7 +660,7 @@ void WaterRenderer::prepare(VkCommandBuffer commands, std::uint32_t frame, const
   float fade = std::max(caps.fade, 0.1f);
   data.foam = glm::vec4(0.0f, fade, breaksBelow(speed, peak, 2.0f * pi / sizes[0], first, caps.amount, fade),
                         std::clamp(0.025f * mainWave, 0.1f, 2.0f));
-  data.foamLook = glm::vec4(caps.albedo, caps.glow, std::clamp((speed - 12.0f) / 8.0f, 0.0f, 1.0f), 0.0f);
+  data.foamLook = glm::vec4(caps.albedo, caps.glow, std::clamp((speed - 12.0f) / 8.0f, 0.0f, 1.0f), water.crestLight);
   glm::vec3 glow = caps.glowColor.x < 0.0f ? glm::exp(-water.absorption * 0.6f) : caps.glowColor;
   data.foamGlow = glm::vec4(glow, 0.0f);
   // The GPU reads the data only once the frame is submitted, so it's written after recording the

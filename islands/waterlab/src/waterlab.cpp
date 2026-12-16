@@ -124,6 +124,7 @@ class WaterLab final : public Island {
     tuning.bind("water.wind_turn", windTurn_);
     tuning.bind("water.fetch_km", fetchKm_);
     tuning.bind("ground.color", groundColor_);
+    tuning.bind("water.crest_light", crestLight_);
     tuning.bind("whitecaps.amount", whitecaps_.amount);
     tuning.bind("whitecaps.fade", whitecaps_.fade);
     tuning.bind("whitecaps.albedo", whitecaps_.albedo);
@@ -232,6 +233,7 @@ class WaterLab final : public Island {
     water.absorption = absorption_;
     water.scattering = scattering_;
     water.whitecaps = whitecaps_;
+    water.crestLight = crestLight_;
     water.ground = coast_.heights();
     return water;
   }
@@ -314,6 +316,7 @@ class WaterLab final : public Island {
   float fetchKm_ = 30.0f;
   glm::vec3 groundColor_{0.18f};
   render::Water::Whitecaps whitecaps_;
+  float crestLight_ = 1.0f;
 };
 
 }  // namespace

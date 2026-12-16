@@ -109,6 +109,18 @@ float patchShare(uint patch, float depth, float gust) {
     return saturate(depth / 0.3) * gust;
 }
 
+// How far the sea's main crests are into breaking here and now, 0 to 1, from the largest patch's own
+// pictures: where they're squeezed near the breaking point, as the foam is born (waves.slang), and
+// a little short of it, the band of the crest the break tumbles down.
+float breakingAt(float4 displacement, float4 slopes) {
+    float squeeze = (1.0 + slopes.z) * (1.0 + slopes.w) - displacement.w * displacement.w;
+    return saturate((water.foam.z + 0.02 - squeeze) / 0.06);
+}
+
+// A breaking crest leans its top forward along the wind, spilling rather than standing as a peak,
+// by up to this share of the waves' height.
+static const float kLean = 0.1;
+
 // The surface is shaded where it is in the part of each pixel it covers (centroid), not at the
 // pixel's own middle: on the horizon that can lie past the water's far edge, where the position
 // worked out from the triangle runs off past the horizon and behind the camera, drawing a dark
@@ -136,17 +148,21 @@ VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
     float3 moved = 0.0;
     float2 bunching = 0.0;
     float twist = 0.0;
+    float breaking = 0.0;
     for (uint patch = 0; patch < kPatches; ++patch) {
         float size = water.sizes[patch];
         float detail = max(0.0, log2(spacing * float(kWavePoints) / size));
         float3 uv = float3(rest / size, float(patch));
         float share = patchShare(patch, depth, gust);
         float4 displacement = waveDisplacement.SampleLevel(uv, detail);
+        float4 slopes = waveSlopes.SampleLevel(uv, detail);
         moved += displacement.xyz * share;
         twist += displacement.w * share;
-        bunching += waveSlopes.SampleLevel(uv, detail).zw * share;
+        bunching += slopes.zw * share;
+        if (patch == 0) breaking = breakingAt(displacement, slopes) * saturate(share);
     }
     moved.xz *= sidewaysShare(bunching, twist);
+    moved.xz += water.wind.xy * (kLean * water.peak.w * breaking);
     float3 world = float3(rest.x, water.surface.x, rest.y) + moved * reach;
     VertexOutput output;
     output.position = frame.viewProjection[0] * world.x + frame.viewProjection[1] * world.y
@@ -222,6 +238,8 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float2 bunching = 0.0;
     float twist = 0.0;
     float variance = water.gusts.w * gust * gust;
+    float4 mainDisplacement = 0.0, mainSlopes = 0.0;
+    float mainShare = 0.0;
     for (uint patch = 0; patch < kPatches; ++patch) {
         float size = water.sizes[patch];
         float3 uv = float3(input.rest / size, float(patch));
@@ -237,7 +255,13 @@ FragmentOutput fragmentMain(VertexOutput input) {
         if (smooth > 0.0) slopes = lerp(slopes, sampleSmooth(waveSlopes, uv.xy, uv.z), smooth);
         slope += slopes.xy * share;
         bunching += slopes.zw * share;
-        twist += waveDisplacement.SampleGrad(uv, acrossX / size, acrossY / size).w * share;
+        float4 displacement = waveDisplacement.SampleGrad(uv, acrossX / size, acrossY / size);
+        twist += displacement.w * share;
+        if (patch == 0) {
+            mainDisplacement = displacement;
+            mainSlopes = slopes;
+            mainShare = saturate(share);
+        }
         // Only averaging over many points makes the surface look rough; magnified, the spread
         // between neighboring points is the blending's, not the waves'.
         float averaged = saturate(detail);
@@ -259,14 +283,51 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 toSun = normalize(frame.sunDirection.xyz);
     float shade = shadowAt(shadowMap, frame, input.world, float3(0.0, 1.0, 0.0));
 
-    // The sky, reflected; a wave can't reflect what's below the horizon, so a reflection that dips
-    // under it takes the sky just above.
-    float3 reflected = reflect(-toCamera, normal);
-    reflected.y = max(reflected.y, 0.01);
-    reflected = normalize(reflected);
-    float3 sky = air ? skyLight(skyView, reflected) : frame.skyColor.rgb;
-    float reflectance = fresnel(dot(normal, toCamera));
-    float3 color = sky * reflectance;
+    // The sky, reflected by the slopes this pixel spans, not by their average alone: where the water
+    // is rough, as all far water is, facets tilted toward the camera reflect higher, bluer sky and are
+    // seen more, while those tilted away reflect the bright horizon at a glancing angle or, past it,
+    // the back of the next wave, which is darker. Read at four tilts across the spread of slopes
+    // toward and away from the camera, where the sky changes most, each with its own reflectance,
+    // weighted by how much of each is seen (Bruneton, Neyret and Holzschuch 2010). A mirror-flat
+    // average copied the horizon's band, red at dawn, and lost the line between sea and sky.
+    float3 color = 0.0;
+    float reflectance = 0.0;
+    {
+        float spread = sqrt(max(roughness * roughness - 0.0004, 0.0) * 0.5);
+        float3 towardUs = toCamera - normal * dot(toCamera, normal);
+        towardUs = dot(towardUs, towardUs) > 1e-8 ? normalize(towardUs) : float3(0.0, 0.0, 0.0);
+        // The facets tilt toward and away from the camera, so all four reflect toward the same
+        // compass direction, the one the camera looks: only how high they reflect differs.
+        float across = atan2(-toCamera.z, -toCamera.x) / (2.0 * kPi) + 0.5;
+        // The night sky's own glow (airglow), which the sky adds beyond the light the air scatters
+        // from the sun, dimmed by the air as the sky draws it: without it night water reflected
+        // nothing and lay black under a glowing sky, and foam lit by that glow stood out too bright.
+        float3 glow = air ? kAirglow * transmittanceToward(transmittance, cameraRadius(frame.cameraPosition.y),
+                                                           max(reflect(-toCamera, normal).y, 0.01))
+                          : 0.0;
+        float3 horizon = air ? skyView.SampleLevel(float2(across, 0.5 + 0.5 * sqrt(0.01 / (kPi * 0.5))), 0.0).rgb / kSkyViewScale + glow
+                             : frame.skyColor.rgb;
+        const float tilts[4] = {-2.3344, -0.742, 0.742, 2.3344};
+        const float shares[4] = {0.0459, 0.4541, 0.4541, 0.0459};
+        float seen = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            float3 facet = normalize(normal + towardUs * (tilts[i] * spread));
+            float cosine = dot(facet, toCamera);
+            if (cosine <= 0.0) continue;
+            float weight = shares[i] * cosine / max(facet.y, 0.1);
+            float3 reflected = reflect(-toCamera, facet);
+            float height = sqrt(asin(clamp(reflected.y, 0.005, 1.0)) / (kPi * 0.5));
+            float3 light = reflected.y > 0.0 ? (air ? skyView.SampleLevel(float2(across, 0.5 + 0.5 * height), 0.0).rgb / kSkyViewScale + glow
+                                                   : frame.skyColor.rgb)
+                                             : horizon * 0.3;
+            float facetReflectance = fresnel(cosine);
+            color += light * facetReflectance * weight;
+            reflectance += facetReflectance * weight;
+            seen += weight;
+        }
+        color /= max(seen, 1e-6);
+        reflectance /= max(seen, 1e-6);
+    }
     color += glint(normal, toCamera, toSun, roughness, sun * shade);
 
     // The water itself: light going in is scattered back out by what's suspended in it, and what
@@ -290,6 +351,16 @@ FragmentOutput fragmentMain(VertexOutput input) {
     // water's own color as they scatter its light back up, outlasting the foam above them.
     float bubbled = saturate(foamAt(input.rest, acrossX, acrossY, 6.0) * 1.5);
     color += water.foamGlow.rgb * water.foamLook.y * bubbled * entering / kPi * (1.0 - reflectance);
+    // Light through the crests: with the sun behind a wave, its thin top lets the sunlight through,
+    // glowing with the water's own color, most toward the crest and the more squarely the sun is
+    // behind it.
+    float crest = smoothstep(0.15, 0.5, mainDisplacement.y * mainShare / max(water.peak.w, 0.01));
+    float2 lookFlat = normalize(-toCamera.xz + 1e-6), sunFlat = normalize(toSun.xz + 1e-6);
+    float behind = saturate(dot(lookFlat, sunFlat));
+    float towardUs = saturate(dot(normal.xz, -lookFlat) * 5.0);  // the crest's face turned toward the camera
+    float thin = saturate(length(slope) * 3.0);  // steep, so the crest is thin enough to see through
+    float shining = crest * thin * towardUs * behind * behind * behind * saturate(1.0 - toSun.y);
+    color += water.foamGlow.rgb * water.foamLook.w * 0.1 * shining * sun * shade / kPi * (1.0 - reflectance);
 
     // Foam: along the shore where the water is only a few centimeters deep, its edge pushed up and
     // back as the waves come in, and whitecaps where the main crests have broken. Both are drawn by
@@ -302,9 +373,17 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float spans = length(fwidth(input.spacing));
     float far = saturate((spans - 0.03) / 0.2);
     float pattern = bubblesAt(input.rest, acrossX, acrossY, water.foamLook.z);
+    // The active whitecap: where a main crest is breaking right now, its foam is fresh and dense,
+    // riding with the crest; up close, it churns, its bubbles tumbling over one another.
+    float breaking = breakingAt(mainDisplacement, mainSlopes) * mainShare;
+    if (breaking > 0.0 && far < 1.0) {
+        float2 tumble = float2(sin(time * 2.3 + input.rest.x * 0.7), cos(time * 1.9 + input.rest.y * 0.6)) * 0.35;
+        float churned = bubblesAt(input.rest + tumble + water.wind.xy * time * 0.4, acrossX, acrossY, 0.0);
+        pattern = lerp(pattern, churned, breaking * (1.0 - far));
+    }
     // The pattern's edges kept crisp at any distance: about a pixel wide.
     float edgeWidth = max(fwidth(pattern), 0.01);
-    float caps = foamAt(input.rest, acrossX, acrossY, 1.0) * saturate(patchShare(0, depth, gust));
+    float caps = max(foamAt(input.rest, acrossX, acrossY, 1.0) * saturate(patchShare(0, depth, gust)), breaking);
     float shore = edge * 0.6;
     float overCaps = pattern - 1.0 + caps, overShore = pattern - 1.0 + shore;
     float capFoam = lerp(saturate(overCaps / edgeWidth + 0.5) * saturate(caps * 20.0), caps, far);
@@ -312,7 +391,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     // Film is thin near a hole's edge and thick away from it: thin, it's dimmer and lets some of the
     // water through, and the foam stands up in a little relief where it thickens.
     float over = max(overCaps, overShore);
-    float thick = lerp(saturate(over * 5.0), 0.7, far);
+    float thick = max(lerp(saturate(over * 5.0), 0.7, far), breaking);
     float foam = max(shoreFoam, capFoam) * lerp(0.75, 1.0, thick);
     float2 change = float2(ddx(thick), ddy(thick));
     float across = acrossX.x * acrossY.y - acrossX.y * acrossY.x;

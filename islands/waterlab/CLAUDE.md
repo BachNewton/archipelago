@@ -35,7 +35,8 @@ the Baltic near Helsinki, every feature a graphics toggle with its cost counted.
   clock runs or not.
 - The whitecaps are tuning values (`[whitecaps]`): how much foam against the measured share for
   the wind, how fast it fades, how much light it sends back, and the glow of the bubbles under it.
-  The defaults are the realistic set; a beautiful set (three times the foam, fading over 6 s,
-  brighter, a turquoise glow) is the alternative shown beside it.
+  The lab opens on the beautiful set (three times the foam, fading over 6 s, brighter, a
+  turquoise glow); the engine's defaults are the realistic set. The owner picks between them once
+  breaking and spray can be seen.
 - Anti-aliasing stays on: the markers and boulders have edges it smooths.
 - The water is judged here alone: Skerry isn't used to compare or evaluate it while the lab runs.

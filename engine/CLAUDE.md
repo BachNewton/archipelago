@@ -62,6 +62,10 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   needles of a relaxed eye's lens (Ritschel's "Temporal Glare": patterns worked out at startup
   from a model of the pupil and lens, drifting as the eye does), faint by day and strong in the
   dark.
+- Level of detail, the owner's rule for every effect: what's right next to the camera is paid for
+  in full and must look great, and detail falls away with distance through as many levels as it
+  takes to balance beauty with speed, down to cheap fakes far enough off that no one can tell. An
+  effect is judged up close, in between and far off.
 - Water (`Scene::water`): a level surface to the horizon, on rings of mesh that follow the
   camera, finest near it. Its waves are worked out on the GPU each frame (`waves.slang`): a
   spectrum of wind waves for the wind and the fetch, the open water it has crossed (JONSWAP, with
@@ -87,8 +91,12 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   over what each pixel covers, and the spread of slopes the averaging smooths away becomes
   roughness (LEAN mapping), so far water spreads the sun's glints as wide as its waves would, with
   no line where waves give way to roughness; up close, magnified, they're read by a cubic
-  B-spline, as straight-line blending between their points showed in the glints as squares. It reflects the sky by
-  Fresnel, glints the sun, and absorbs and scatters by color, blending over what was drawn
+  B-spline, as straight-line blending between their points showed in the glints as squares. It reflects the sky over
+  the spread of slopes each pixel covers, not their average alone (Bruneton, Neyret and
+  Holzschuch 2010): read at four tilts toward and away from the camera, each with its own Fresnel
+  reflectance and weighted by how much of it is seen, facets reflecting below the horizon seeing
+  the next wave instead, so rough far water sits darker than the sky above it with a line between
+  them, rather than mirroring the horizon's band. It glints the sun, and absorbs and scatters by color, blending over what was drawn
   beneath it with two outputs (dual-source blending): its own light, added, and how much of the
   bottom still shows, multiplied. A height map of the ground gives its depth everywhere, which
   colors it, caps the main waves at about 0.6 of the depth as breaking does, fades the short ones
