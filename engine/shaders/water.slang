@@ -121,6 +121,32 @@ float breakingAt(float4 displacement, float4 slopes) {
 // by up to this share of the waves' height.
 static const float kLean = 0.1;
 
+// Wind waves lean downwind: the main waves' points move along the wind by this many times their
+// height, crests forward and troughs back, so a crest's front is steeper than its back.
+static const float kForward = 1.5;
+
+// The main waves' lean, `forward` times their height, adds to how the surface bunches up: along the
+// wind, by how fast their height changes there.
+void addLean(float forward, float2 mainSlope, inout float2 bunching, inout float twist) {
+    float2 wind = water.wind.xy;
+    bunching += forward * wind * mainSlope;
+    twist += forward * 0.5 * (wind.x * mainSlope.y + wind.y * mainSlope.x);
+}
+
+// What Water::Debug changes in how the water is drawn: the view (0 as it is, 1 clay, 2 height,
+// 3 foam), how far the main waves lean downwind, times their height, and how much of the foam is
+// drawn. The water as it is is drawn by its own shaders, vertexMain and fragmentMain, with none of
+// it worked out, so the switches cost nothing there.
+struct Look {
+    uint view;
+    float forward;
+    float foam;
+};
+Look debugLook() {
+    Look look = { uint(water.debug.x), kForward * water.debug.w, water.debug.z };
+    return look;
+}
+
 // The surface is shaded where it is in the part of each pixel it covers (centroid), not at the
 // pixel's own middle: on the horizon that can lie past the water's far edge, where the position
 // worked out from the triangle runs off past the horizon and behind the camera, drawing a dark
@@ -134,8 +160,8 @@ struct VertexOutput {
     float2 spacing : SPACING;       // the same, at the pixel's middle, for how much a pixel spans
 };
 
-[shader("vertex")]
-VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
+// The surface at a point of the rings, its main waves leaning downwind by `forward` times their height.
+VertexOutput surfaceAt(float2 ring, float forward) {
     float2 rest = ring + water.placement.xy;
     float away = distance(rest, frame.cameraPosition.xz);
     float reach = smoothstep(water.surface.z, water.surface.z * 0.5, away);
@@ -149,6 +175,8 @@ VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
     float2 bunching = 0.0;
     float twist = 0.0;
     float breaking = 0.0;
+    float mainHeight = 0.0;
+    float2 mainSlope = 0.0;
     for (uint patch = 0; patch < kPatches; ++patch) {
         float size = water.sizes[patch];
         float detail = max(0.0, log2(spacing * float(kWavePoints) / size));
@@ -159,8 +187,14 @@ VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
         moved += displacement.xyz * share;
         twist += displacement.w * share;
         bunching += slopes.zw * share;
-        if (patch == 0) breaking = breakingAt(displacement, slopes) * saturate(share);
+        if (patch == 0) {
+            breaking = breakingAt(displacement, slopes) * saturate(share);
+            mainHeight = displacement.y * share;
+            mainSlope = slopes.xy * share;
+        }
     }
+    moved.xz += water.wind.xy * (forward * mainHeight);
+    addLean(forward, mainSlope, bunching, twist);
     moved.xz *= sidewaysShare(bunching, twist);
     moved.xz += water.wind.xy * (kLean * water.peak.w * breaking);
     float3 world = float3(rest.x, water.surface.x, rest.y) + moved * reach;
@@ -172,6 +206,12 @@ VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) {
     output.spacing = rest;
     return output;
 }
+
+[shader("vertex")]
+VertexOutput vertexMain([[vk::location(0)]] float2 ring : POSITION) { return surfaceAt(ring, kForward); }
+
+[shader("vertex")]
+VertexOutput vertexDebug([[vk::location(0)]] float2 ring : POSITION) { return surfaceAt(ring, debugLook().forward); }
 
 struct FragmentOutput {
     [[vk::location(0)]] float4 light : SV_Target0;
@@ -217,8 +257,35 @@ float bubblesAt(float2 xz, float2 acrossX, float2 acrossY, float streak) {
     return bubbles.SampleGrad(float3(mul(toPattern, xz), 0.0), mul(toPattern, acrossX), mul(toPattern, acrossY)).r;
 }
 
-[shader("fragment")]
-FragmentOutput fragmentMain(VertexOutput input) {
+// A debug view (Water::Debug), opaque: the surface's own shape or its height, lit by a fixed light
+// 20 degrees up from across the wind and scaled to the picture's exposure, or its foam, as much
+// white as there is foam whatever the exposure.
+FragmentOutput debugView(uint view, float3 world, float foam, float3 skyAbove, float exposure) {
+    // The surface's true shape: the normal of its triangles as drawn, not the waves' smooth one.
+    float3 shape = normalize(cross(ddx(world), ddy(world)));
+    if (shape.y < 0.0) shape = -shape;
+    float2 across = float2(-water.wind.y, water.wind.x);
+    float lit = saturate(dot(shape, float3(across.x * 0.94, 0.342, across.y * 0.94)));
+    FragmentOutput output;
+    output.through = 0.0;
+    output.light = float4(float3(foam, foam, foam), 1.0);
+    if (view == 3) return output;
+    float3 color;
+    if (view == 1) {
+        color = 0.5 * (0.1 + 0.9 * lit);
+    } else {
+        // Against the waves' height: troughs blue, the calm level green to yellow, crests red.
+        float high = saturate((world.y - water.surface.x) / max(water.peak.w, 0.01) + 0.5) * 3.0;
+        float3 ramp = high < 1.0 ? lerp(float3(0.02, 0.08, 0.6), float3(0.05, 0.5, 0.1), high)
+                    : high < 2.0 ? lerp(float3(0.05, 0.5, 0.1), float3(0.85, 0.75, 0.05), high - 1.0)
+                                 : lerp(float3(0.85, 0.75, 0.05), float3(0.8, 0.05, 0.03), high - 2.0);
+        color = ramp * (0.45 + 0.55 * lit);
+    }
+    output.light = float4(color * exposure * 3.0 * dot(skyAbove, kLuminance) / kPi, 1.0);
+    return output;
+}
+
+FragmentOutput shade(VertexOutput input, Look look) {
     float depth = depthAt(input.rest);
     // Where the ground stands above the water, as the height map has it, there's no water to draw:
     // only a shape's edge the map draws coarsely would show it.
@@ -268,7 +335,8 @@ FragmentOutput fragmentMain(VertexOutput input) {
         variance += max(moments.x + moments.y - dot(slopes.xy, slopes.xy), 0.0) * share * share * averaged;
     }
     // Where points crowd toward a crest the surface there is steeper than its slope at rest says, by
-    // as much as the sideways push, held back short of folding, crowds them.
+    // as much as the sideways push and the lean downwind, held back short of folding, crowd them.
+    addLean(look.forward, mainSlopes.xy * mainShare, bunching, twist);
     slope /= 1.0 + bunching * sidewaysShare(bunching, twist);
     float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
     float roughness = clamp(sqrt(0.0004 + variance), 0.02, 0.7);
@@ -316,10 +384,12 @@ FragmentOutput fragmentMain(VertexOutput input) {
             if (cosine <= 0.0) continue;
             float weight = shares[i] * cosine / max(facet.y, 0.1);
             float3 reflected = reflect(-toCamera, facet);
+            // Past the horizon a facet sees the next wave instead of the sky, faded in over a few
+            // degrees: switched at once, the smallest waves' steep facets crossing it drew hard-edged
+            // dark blobs, like the domes of boiling water.
             float height = sqrt(asin(clamp(reflected.y, 0.005, 1.0)) / (kPi * 0.5));
-            float3 light = reflected.y > 0.0 ? (air ? skyView.SampleLevel(float2(across, 0.5 + 0.5 * height), 0.0).rgb / kSkyViewScale + glow
-                                                   : frame.skyColor.rgb)
-                                             : horizon * 0.3;
+            float3 skyward = air ? skyView.SampleLevel(float2(across, 0.5 + 0.5 * height), 0.0).rgb / kSkyViewScale + glow : frame.skyColor.rgb;
+            float3 light = lerp(horizon * 0.3, skyward, smoothstep(-0.08, 0.08, reflected.y));
             float facetReflectance = fresnel(cosine);
             color += light * facetReflectance * weight;
             reflectance += facetReflectance * weight;
@@ -349,7 +419,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 through = down * up * (1.0 - reflectance);
     // Bubbles carried under by breaking crests light up the water around and under the foam, in the
     // water's own color as they scatter its light back up, outlasting the foam above them.
-    float bubbled = saturate(foamAt(input.rest, acrossX, acrossY, 6.0) * 1.5);
+    float bubbled = saturate(foamAt(input.rest, acrossX, acrossY, 6.0) * 1.5) * look.foam;
     color += water.foamGlow.rgb * water.foamLook.y * bubbled * entering / kPi * (1.0 - reflectance);
     // Light through the crests: with the sun behind a wave, its thin top lets the sunlight through,
     // glowing with the water's own color, most toward the crest and the more squarely the sun is
@@ -392,7 +462,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     // water through, and the foam stands up in a little relief where it thickens.
     float over = max(overCaps, overShore);
     float thick = max(lerp(saturate(over * 5.0), 0.7, far), breaking);
-    float foam = max(shoreFoam, capFoam) * lerp(0.75, 1.0, thick);
+    float foam = max(shoreFoam, capFoam) * lerp(0.75, 1.0, thick) * look.foam;
     float2 change = float2(ddx(thick), ddy(thick));
     float across = acrossX.x * acrossY.y - acrossX.y * acrossY.x;
     float2 rise = abs(across) > 1e-12 ? float2(change.x * acrossY.y - change.y * acrossX.y, change.y * acrossX.x - change.x * acrossY.x) / across : 0.0;
@@ -403,6 +473,7 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 foamLight = water.foamLook.x * lerp(0.8, 1.0, thick) * (sun * facing * shade + skyAbove * (0.5 + 0.5 * foamNormal.y)) / kPi;
     color = lerp(color, foamLight, foam);
     through *= 1.0 - foam;
+    if (look.view != 0) return debugView(look.view, input.world, foam, skyAbove, exposure);
 
     // The air between the water and the camera, as on any surface.
     if (air) {
@@ -418,3 +489,12 @@ FragmentOutput fragmentMain(VertexOutput input) {
     output.through = float4(through, 1.0);
     return output;
 }
+
+[shader("fragment")]
+FragmentOutput fragmentMain(VertexOutput input) {
+    Look look = { 0, kForward, 1.0 };
+    return shade(input, look);
+}
+
+[shader("fragment")]
+FragmentOutput fragmentDebug(VertexOutput input) { return shade(input, debugLook()); }

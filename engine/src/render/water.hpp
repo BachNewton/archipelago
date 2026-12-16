@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace archipelago::render {
 
@@ -48,7 +49,8 @@ class WaterRenderer {
   void setSamples(VkSampleCountFlagBits samples);
 
  private:
-  void createPipeline(std::span<const std::uint32_t> spirv);
+  // A pipeline drawing the water with these shaders, from shader_.
+  VkPipeline createPipeline(const char* vertex, const char* fragment);
   void createWavePipelines(std::span<const std::uint32_t> spirv);
   void destroyWavePipelines();
   void createWaves();
@@ -65,6 +67,10 @@ class WaterRenderer {
   std::array<VkImageView, kFramesInFlight> bound_{};  // the height map each frame's set points at
   VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
+  // The water drawn with Water::Debug's views and switches, made the first time they're used.
+  VkPipeline debugPipeline_ = VK_NULL_HANDLE;
+  bool debugDraw_ = false;              // this frame draws with it
+  std::vector<std::uint32_t> shader_;  // the water's shaders, compiled
   VkSampler sampler_ = VK_NULL_HANDLE;
   GpuBuffer vertices_, indices_;
   std::uint32_t indexCount_ = 0;

@@ -27,7 +27,11 @@ struct WaterData {
     float4 foam;        // x: which foam picture holds the newest foam, 0 or 1; y: seconds foam takes to fade to a third; z: the squeeze (Jacobian) below which a crest breaks, for this wind; w: how fast foam spreads, meters a second
     float4 foamLook;    // x: the share of light foam sends back; y: how brightly the bubbles under it glow; z: how far foam is drawn out in streaks along the wind, 0 to 1; w: how brightly the sun shines through thin crests
     float4 foamGlow;    // rgb: the bubbles' glow's color
+    float4 debug;       // Water::Debug: x: the view, 0 lit, 1 clay, 2 height, 3 foam; y: the patches shown, a bit each from the largest; z: foam drawn, 1 or 0; w: how far the main waves lean downwind, times their height
 };
+
+// Whether a patch's waves are shown, from WaterData's debug.y.
+bool patchShown(float shown, uint patch) { return ((uint(shown) >> patch) & 1u) != 0u; }
 
 // Foam builds up this much a second where a crest is breaking fully, and fully once it's this far
 // past breaking, in squeeze.

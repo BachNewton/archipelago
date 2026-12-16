@@ -30,7 +30,7 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
 - In the dev build, shaders are read from the build's files rather than embedded, so a
   running island recompiles them when saved; tuning files reload the same way.
 - On Windows, the programs the app starts (the dev build's rebuilds and shader compiles, islands
-  from the launcher) get no console window of their own: started by a program with no console to
+  from the launcher, ffmpeg recording a video) get no console window of their own: started by a program with no console to
   see, such as a launcher opened from a shell since closed, each would otherwise open one and take
   the player's focus. An island shares the launcher's console when there's one to see.
 - Rendering runs clean under `--validation`; keep it reporting no errors.
@@ -92,7 +92,8 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   spectrum of wind waves for the wind and the fetch, the open water it has crossed (JONSWAP, with
   Donelan and Banner's spread of directions), turned by inverse Fourier transforms into three
   repeating patches of unrelated sizes, so no repeat lines up from any height, their points
-  moving sideways toward the crests to sharpen them, held back short of folding the surface over
+  moving sideways toward the crests to sharpen them and, for the main waves, along the wind by
+  their height, so a crest's front is steeper than its back, held back short of folding the surface over
   itself (which drew lumpy, cauliflower crests). Whitecaps (`Water::whitecaps`) come from the sea's main
   crests, the largest patch's, never from the ripples riding them: where one squeezes past
   breaking, foam builds up in a picture of that patch kept from frame to frame, spreading a
@@ -124,6 +125,8 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   in the last 30 cm, and laces the waterline with foam (the rings read it averaged over the gaps
   between them, so near land the surface doesn't wobble as they follow the camera); the light reaching the bottom loses what
   the surface reflects of a low sun. `Water::waveHeight` says about how high the waves stand.
+  `Water::debug` draws it another way (its shape in clay, its height in color, its foam alone) and
+  switches each part off, through shaders of their own, so the water as it is costs nothing more.
 - Materials are physically based, as glTF describes them: a color picture, a normal map, and a
   surface picture holding occlusion, roughness, metalness and height (glTF's occlusion-
   roughness-metalness picture, with height added in its alpha), lit by GGX (`brdf.slang`),

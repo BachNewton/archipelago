@@ -13,12 +13,13 @@ namespace archipelago {
 //
 //   debug.toggle("Show colliders", showColliders_);
 //   debug.slider("Gravity", gravity_, 0.0f, 30.0f, 0.5f);
+//   debug.choice("View", view_, {"Lit", "Wireframe"});  // view_ is the chosen one's index
 //   debug.button("Rebuild the level", [this] { rebuildRequested_ = true; });
 //
 // The variables must outlive the island's run.
 class DebugOptions {
  public:
-  enum class Kind : std::uint8_t { Section, Toggle, Slider, Button };
+  enum class Kind : std::uint8_t { Section, Toggle, Slider, Button, Choice };
 
   struct Option {
     Kind kind;
@@ -29,6 +30,7 @@ class DebugOptions {
     float max = 1.0f;
     float step = 0.1f;
     std::function<void()> action;
+    std::vector<std::string> names;  // a choice's, in order
   };
 
   // Starts a titled group; the options after it belong to it.
@@ -39,6 +41,12 @@ class DebugOptions {
   }
   void button(std::string label, std::function<void()> action) {
     options_.push_back({Kind::Button, std::move(label), nullptr, nullptr, 0.0f, 0.0f, 0.0f, std::move(action)});
+  }
+
+  // One of a few named choices, stepped through in turn; `value` holds the chosen one's index.
+  void choice(std::string label, float& value, std::vector<std::string> names) {
+    float last = static_cast<float>(names.empty() ? 0 : names.size() - 1);
+    options_.push_back({Kind::Choice, std::move(label), nullptr, &value, 0.0f, last, 1.0f, {}, std::move(names)});
   }
 
   const std::vector<Option>& options() const { return options_; }

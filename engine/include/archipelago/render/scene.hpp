@@ -3,6 +3,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_precision.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -184,6 +185,22 @@ struct Water {
     glm::vec3 glowColor{-1.0f};  // their color; negative for the water's own, from its absorption
   } whitecaps;
   std::shared_ptr<const HeightMap> ground;  // none: deep everywhere
+  // For looking at the water's parts one at a time: another way of drawing it, and switches that
+  // take each part away, from its shape and from how it's shaded. The defaults draw it as it is.
+  struct Debug {
+    enum class View : std::uint8_t {
+      Lit,     // as it is
+      Clay,    // the surface's own shape: matte grey under a low light from across the wind
+      Height,  // colored by height against the waves' height: blue troughs to red crests
+      Foam,    // how much foam, white on black
+    };
+    View view = View::Lit;
+    std::array<bool, 3> patches{true, true, true};  // the main waves, the middle ones, the small ripples
+    bool sideways = true;  // points pushed sideways toward the crests
+    bool lean = true;      // the main waves leaning downwind
+    bool gusts = true;
+    bool foam = true;
+  } debug;
 };
 
 // Everything to draw in one frame.

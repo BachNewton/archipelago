@@ -130,6 +130,25 @@ class WaterLab final : public Island {
     tuning.bind("whitecaps.albedo", whitecaps_.albedo);
     tuning.bind("whitecaps.glow", whitecaps_.glow);
     tuning.bind("whitecaps.glow_color", whitecaps_.glowColor);
+    // The debug menu's water lines, as tuning too, so a headless run can set them with --tune.
+    tuning.bind("debug.view", view_);
+    tuning.bind("debug.main_waves", parts_.patches[0]);
+    tuning.bind("debug.middle_waves", parts_.patches[1]);
+    tuning.bind("debug.ripples", parts_.patches[2]);
+    tuning.bind("debug.sideways", parts_.sideways);
+    tuning.bind("debug.lean", parts_.lean);
+    tuning.bind("debug.gusts", parts_.gusts);
+    tuning.bind("debug.foam", parts_.foam);
+    DebugOptions& debug = context.debug();
+    debug.section("Water");
+    debug.choice("View", view_, {"Lit", "Clay", "Height", "Foam"});
+    debug.toggle("Main waves", parts_.patches[0]);
+    debug.toggle("Middle waves", parts_.patches[1]);
+    debug.toggle("Small ripples", parts_.patches[2]);
+    debug.toggle("Sideways push toward crests", parts_.sideways);
+    debug.toggle("Lean downwind", parts_.lean);
+    debug.toggle("Gusts", parts_.gusts);
+    debug.toggle("Foam", parts_.foam);
     // The coast faces the open sea at its azimuth, so north is that far round from the sea's way.
     float turn = glm::radians(seaAzimuth_ - 180.0f);
     north_ = glm::vec3(std::sin(turn), 0.0f, std::cos(turn));
@@ -235,6 +254,8 @@ class WaterLab final : public Island {
     water.whitecaps = whitecaps_;
     water.crestLight = crestLight_;
     water.ground = coast_.heights();
+    water.debug = parts_;
+    water.debug.view = static_cast<render::Water::Debug::View>(std::clamp(static_cast<int>(std::lround(view_)), 0, 3));
     return water;
   }
 
@@ -317,6 +338,9 @@ class WaterLab final : public Island {
   glm::vec3 groundColor_{0.18f};
   render::Water::Whitecaps whitecaps_;
   float crestLight_ = 1.0f;
+  // The debug menu's: how the water's drawn, by the index of its view, and which of its parts.
+  float view_ = 0.0f;
+  render::Water::Debug parts_;
 };
 
 }  // namespace

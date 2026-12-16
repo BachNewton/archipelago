@@ -38,5 +38,13 @@ the Baltic near Helsinki, every feature a graphics toggle with its cost counted.
   The lab opens on the beautiful set (three times the foam, fading over 6 s, brighter, a
   turquoise glow); the engine's defaults are the realistic set. The owner picks between them once
   breaking and spray can be seen.
+- The debug menu's Water section looks at the water's parts one at a time: a view (Lit; Clay, the
+  surface's own shape in matte grey under a low light from across the wind; Height, blue troughs
+  to red crests; Foam, white on black, where the exposure climbs and the sky blows out) and
+  switches for the main waves, the middle waves, the small ripples, the sideways push toward the
+  crests, the lean downwind, gusts and foam. They're tuning keys too (`debug.view` 0 to 3,
+  `debug.main_waves`, `debug.middle_waves`, `debug.ripples`, `debug.sideways`, `debug.lean`,
+  `debug.gusts`, `debug.foam`), left out of `tuning.toml` so saving it doesn't reset the menu:
+  headless runs set them with `--tune`.
 - Anti-aliasing stays on: the markers and boulders have edges it smooths.
 - The water is judged here alone: Skerry isn't used to compare or evaluate it while the lab runs.

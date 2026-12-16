@@ -83,6 +83,7 @@ DebugMenu::DebugMenu(Rml::Context& context, DebugOptions& options) : options_(op
                            label);
         break;
       case DebugOptions::Kind::Slider:
+      case DebugOptions::Kind::Choice:
         rml += std::format(
             "<div class=\"option\" id=\"option-{0}\"><span>{1}</span><span><span class=\"step\" id=\"dec-{0}\">&lt;</span>"
             "<span class=\"value\" id=\"value-{0}\"></span><span class=\"step\" id=\"inc-{0}\">&gt;</span></span></div>",
@@ -187,6 +188,10 @@ void DebugMenu::adjust(std::size_t index, int direction) {
   if (option.kind == DebugOptions::Kind::Slider) {
     float stepped = std::round((*option.number + direction * option.step) / option.step) * option.step;
     *option.number = std::clamp(stepped, option.min, option.max);
+  } else if (option.kind == DebugOptions::Kind::Choice) {
+    // Round from the last back to the first, and the other way.
+    float count = option.max + 1.0f;
+    *option.number = std::fmod(std::round(*option.number) + static_cast<float>(direction) + count, count);
   } else if (option.kind == DebugOptions::Kind::Toggle) {
     *option.flag = direction > 0;
   }
@@ -196,6 +201,8 @@ void DebugMenu::activate(std::size_t index) {
   const DebugOptions::Option& option = options_.options()[index];
   if (option.kind == DebugOptions::Kind::Toggle) {
     *option.flag = !*option.flag;
+  } else if (option.kind == DebugOptions::Kind::Choice) {
+    adjust(index, 1);
   } else if (option.kind == DebugOptions::Kind::Button && option.action) {
     option.action();
   }
@@ -203,6 +210,11 @@ void DebugMenu::activate(std::size_t index) {
 
 std::string DebugMenu::valueText(const DebugOptions::Option& option) const {
   if (option.kind == DebugOptions::Kind::Toggle) return *option.flag ? "ON" : "OFF";
+  if (option.kind == DebugOptions::Kind::Choice) {
+    if (option.names.empty()) return {};
+    auto chosen = static_cast<std::size_t>(std::clamp(std::round(*option.number), 0.0f, option.max));
+    return option.names[chosen];
+  }
   if (option.step >= 1.0f) return std::format("{:.0f}", *option.number);
   if (option.step >= 0.1f) return std::format("{:.1f}", *option.number);
   return std::format("{:.2f}", *option.number);

@@ -33,7 +33,7 @@ fetch_km = 30.0         # km of open water the wind has crossed, when the island
 crest_light = 4.0        # how brightly the sun shines through thin crests, 1 for the realistic look
 
 [whitecaps]
-amount = 3.0            # times the share of the sea real whitecaps cover at the wind
+amount = 1.0            # times the share of the sea real whitecaps cover at the wind
 fade = 6.0              # seconds foam takes to fade to about a third
 albedo = 0.8            # the share of light fresh foam sends back
 glow = 0.3              # how brightly the bubbles under foam light up the water

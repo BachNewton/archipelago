@@ -95,7 +95,7 @@ float2 amplitude(uint2 point, uint patch) {
     float length_ = length(k);
     float lowest = patch == 0 ? 0.0 : water.bands[patch - 1];
     float highest = patch == kPatches - 1 ? 1e9 : water.bands[patch];
-    if (length_ <= lowest || length_ > highest || water.wind.z < 0.05) return 0.0;
+    if (length_ <= lowest || length_ > highest || water.wind.z < 0.05 || !patchShown(water.debug.y, patch)) return 0.0;
     float omega = angularFrequency(length_);
     float slope = kGravity / (2.0 * sqrt(kGravity * length_));  // how the frequency changes with the wavenumber
     float2 way = water.wind.xy;
@@ -126,17 +126,19 @@ void evolveMain(uint3 id: SV_DispatchThreadID) {
     float base = 2.0 * kPi / kWaveRepeat;
     float phase = round(angularFrequency(length_) / base) * base * waveStep.time;
     float2 turn = float2(cos(phase), sin(phase));
-    float2 h = times(s.xy, turn) + times(s.zw, float2(turn.x, -turn.y));
+    // Each wave runs along its wavenumber, so the spectrum's waves run with the wind: summed as
+    // e^{i k·x}, that's e^{-iωt} on the amplitude at k and e^{+iωt} on its opposite's.
+    float2 h = times(s.xy, float2(turn.x, -turn.y)) + times(s.zw, turn);
     float2 across = length_ > 0.0 ? k / length_ : 0.0;
     // Each field's spectrum: the sideways movement, toward the crests; the height; its slopes;
     // and how the sideways movement changes, for how the surface bunches up.
-    float2 moveX = times(float2(0.0, -across.x), h);
-    float2 moveZ = times(float2(0.0, -across.y), h);
+    float2 moveX = times(float2(0.0, across.x), h);
+    float2 moveZ = times(float2(0.0, across.y), h);
     float2 slopeX = times(float2(0.0, k.x), h);
     float2 slopeZ = times(float2(0.0, k.y), h);
-    float2 moveXX = h * (k.x * across.x);
-    float2 moveZZ = h * (k.y * across.y);
-    float2 moveXZ = h * (k.x * across.y);
+    float2 moveXX = -h * (k.x * across.x);
+    float2 moveZZ = -h * (k.y * across.y);
+    float2 moveXZ = -h * (k.x * across.y);
     // Two real fields in one complex one: a + i b.
     uint layer = id.z * 2;
     fieldsA[uint3(id.xy, layer)] = float4(moveX + turned(moveZ), h + turned(moveXZ));

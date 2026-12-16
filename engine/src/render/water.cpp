@@ -56,6 +56,7 @@ struct WaterData {
   glm::vec4 foam;
   glm::vec4 foamLook;
   glm::vec4 foamGlow;
+  glm::vec4 debug;
 };
 
 // Matches WaveStep in waves.slang.
@@ -325,12 +326,17 @@ WaterRenderer::WaterRenderer(Gpu& gpu, VkDescriptorSetLayout frameLayout, Target
   pipelineLayoutInfo.setLayoutCount = 2;
   pipelineLayoutInfo.pSetLayouts = setLayouts;
   check(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout_), "Creating the water's pipeline layout");
-  if (gpu_.dualSourceBlending()) createPipeline(shaderCode("water"));
+  if (gpu_.dualSourceBlending()) {
+    shader_ = shaderCode("water");
+    pipeline_ = createPipeline("vertexMain", "fragmentMain");
+  }
 }
 
 WaterRenderer::~WaterRenderer() {
   VkDevice device = gpu_.device();
-  if (pipeline_) vkDestroyPipeline(device, pipeline_, nullptr);
+  for (VkPipeline pipeline : {pipeline_, debugPipeline_}) {
+    if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+  }
   if (pipelineLayout_) vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
   if (pool_) vkDestroyDescriptorPool(device, pool_, nullptr);
   if (layout_) vkDestroyDescriptorSetLayout(device, layout_, nullptr);
@@ -567,9 +573,12 @@ void WaterRenderer::setSamples(VkSampleCountFlagBits samples) {
 void WaterRenderer::reloadShader(std::span<const std::uint32_t> spirv) {
   if (!gpu_.dualSourceBlending()) return;
   vkDeviceWaitIdle(gpu_.device());
-  if (pipeline_) vkDestroyPipeline(gpu_.device(), pipeline_, nullptr);
-  pipeline_ = VK_NULL_HANDLE;
-  createPipeline(spirv);
+  for (VkPipeline* pipeline : {&pipeline_, &debugPipeline_}) {
+    if (*pipeline) vkDestroyPipeline(gpu_.device(), *pipeline, nullptr);
+    *pipeline = VK_NULL_HANDLE;
+  }
+  shader_.assign(spirv.begin(), spirv.end());
+  pipeline_ = createPipeline("vertexMain", "fragmentMain");
 }
 
 void WaterRenderer::prepare(VkCommandBuffer commands, std::uint32_t frame, const Water& water, glm::vec3 camera,
@@ -645,8 +654,20 @@ void WaterRenderer::prepare(VkCommandBuffer commands, std::uint32_t frame, const
   // finer than the smallest patch add a little roughness, more the stronger the wind.
   float calm = std::clamp(1.0f - speed / 8.0f, 0.0f, 1.0f);
   data.gusts = glm::vec4(0.25f + 0.45f * calm, 40.0f, 0.6f, 0.0003f + 0.0003f * speed);
+  // The debug switches: what's switched off adds nothing. A patch switched off has no waves in its
+  // spectrum, and with the small ripples go the slopes finer than them.
+  const Water::Debug& debug = water.debug;
+  float patchesShown = 0.0f;
+  for (std::size_t patch = 0; patch < kPatches; ++patch) patchesShown += debug.patches[patch] ? static_cast<float>(1u << patch) : 0.0f;
+  if (!debug.sideways) data.surface.w = 0.0f;
+  if (!debug.gusts) data.gusts.x = 0.0f;
+  if (!debug.patches[2]) data.gusts.w = 0.0f;
+  data.debug = glm::vec4(static_cast<float>(debug.view), patchesShown, debug.foam ? 1.0f : 0.0f, debug.lean ? 1.0f : 0.0f);
+  // The water as it is draws with its own shaders, which work none of the debug choices out.
+  debugDraw_ = debug.view != Water::Debug::View::Lit || !debug.lean || !debug.foam;
+  if (debugDraw_ && pipeline_ && !debugPipeline_) debugPipeline_ = createPipeline("vertexDebug", "fragmentDebug");
 
-  glm::vec4 spectrumFor(water.wind, water.fetch, 0.0f);
+  glm::vec4 spectrumFor(water.wind, water.fetch, patchesShown);
   bool newSpectrum = spectrumFor != spectrumFor_;
   spectrumFor_ = spectrumFor;
   // The foam moves on by the water's own time; a jump back or far ahead grows it afresh.
@@ -663,6 +684,7 @@ void WaterRenderer::prepare(VkCommandBuffer commands, std::uint32_t frame, const
   data.foamLook = glm::vec4(caps.albedo, caps.glow, std::clamp((speed - 12.0f) / 8.0f, 0.0f, 1.0f), water.crestLight);
   glm::vec3 glow = caps.glowColor.x < 0.0f ? glm::exp(-water.absorption * 0.6f) : caps.glowColor;
   data.foamGlow = glm::vec4(glow, 0.0f);
+  if (!debug.foam) data.foamLook.y = 0.0f;
   // The GPU reads the data only once the frame is submitted, so it's written after recording the
   // waves, which decides which foam picture ends up the newest.
   recordWaves(commands, frame, newSpectrum, waveTime, seconds);
@@ -675,7 +697,7 @@ std::uint64_t WaterRenderer::draw(VkCommandBuffer commands, std::uint32_t frame,
   if (!pipeline_) return 0;
   frame %= kFramesInFlight;
   VkDescriptorSet sets[] = {frameSet, sets_[frame]};
-  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, debugDraw_ ? debugPipeline_ : pipeline_);
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 2, sets, 0, nullptr);
   VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
@@ -684,16 +706,16 @@ std::uint64_t WaterRenderer::draw(VkCommandBuffer commands, std::uint32_t frame,
   return indexCount_ / 3;
 }
 
-void WaterRenderer::createPipeline(std::span<const std::uint32_t> spirv) {
+VkPipeline WaterRenderer::createPipeline(const char* vertex, const char* fragment) {
   VkDevice device = gpu_.device();
   VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-  moduleInfo.codeSize = spirv.size_bytes();
-  moduleInfo.pCode = spirv.data();
+  moduleInfo.codeSize = shader_.size() * sizeof(std::uint32_t);
+  moduleInfo.pCode = shader_.data();
   VkShaderModule module;
   check(vkCreateShaderModule(device, &moduleInfo, nullptr, &module), "Loading shaders");
   VkPipelineShaderStageCreateInfo stages[2] = {
-      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module, "vertexMain", nullptr},
-      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module, "fragmentMain", nullptr},
+      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module, vertex, nullptr},
+      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module, fragment, nullptr},
   };
   VkVertexInputBindingDescription binding{0, sizeof(glm::vec2), VK_VERTEX_INPUT_RATE_VERTEX};
   VkVertexInputAttributeDescription attribute{0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
@@ -752,8 +774,10 @@ void WaterRenderer::createPipeline(std::span<const std::uint32_t> spirv) {
   info.pColorBlendState = &blend;
   info.pDynamicState = &dynamic;
   info.layout = pipelineLayout_;
-  check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_), "Creating the water pipeline");
+  VkPipeline pipeline;
+  check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), "Creating the water pipeline");
   vkDestroyShaderModule(device, module, nullptr);
+  return pipeline;
 }
 
 }  // namespace archipelago::render
