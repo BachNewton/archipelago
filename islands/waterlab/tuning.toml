@@ -31,5 +31,12 @@ wind_change = 4.0       # meters a second, each second a wind key is held
 wind_turn = 45.0        # degrees, each second a wind-turning key is held
 fetch_km = 30.0         # km of open water the wind has crossed, when the island opens
 
+[whitecaps]
+amount = 3.0            # times the share of the sea real whitecaps cover at the wind
+fade = 6.0              # seconds foam takes to fade to about a third
+albedo = 0.8            # the share of light fresh foam sends back
+glow = 0.3              # how brightly the bubbles under foam light up the water
+glow_color = [0.3, 0.85, 0.75]  # their color; negative for the water's own
+
 [ground]
 color = [0.18, 0.18, 0.18]   # linear RGB: Sky Lab's neutral grey

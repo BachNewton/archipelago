@@ -24,9 +24,11 @@
 [[vk::binding(2, 1)]] Sampler2DArray waveDisplacement;
 [[vk::binding(3, 1)]] Sampler2DArray waveSlopes;
 [[vk::binding(4, 1)]] Sampler2DArray waveMoments;
-// Each patch's foam, in two pictures taking turns: water.foam.x says which is newest.
+// The foam on the largest patch, in two pictures taking turns: water.foam.x says which is newest.
 [[vk::binding(5, 1)]] Sampler2DArray foamA;
 [[vk::binding(6, 1)]] Sampler2DArray foamB;
+// The bubble pattern foam is drawn with (waves.slang's bubblesMain).
+[[vk::binding(7, 1)]] Sampler2DArray bubbles;
 // How deep the water is where there's no height map, or off its edge.
 static const float kOpenDepth = 30.0;
 
@@ -176,21 +178,27 @@ float3 glint(float3 normal, float3 toCamera, float3 toLight, float roughness, fl
     return lightColor * distribution * visibility * fresnel(dot(toCamera, halfway)) * nl;
 }
 
-// Smooth noise from 0 to 1, for foam's lace, with no square grid to show.
+// Smooth noise from 0 to 1, with no square grid to show.
 float noise(float2 p) { return saturate(gradientNoise(p) * 0.5 + 0.5); }
 
-// The whitecaps here: the most foam any patch has here, each read averaged over what this pixel
-// covers. (Adding them up would count a crest's foam once for each patch it breaks in.)
-float whitecapsAt(float2 rest, float2 acrossX, float2 acrossY, float depth, float gust) {
-    float foam = 0.0;
-    for (uint patch = 0; patch < kPatches; ++patch) {
-        float size = water.sizes[patch];
-        float3 uv = float3(rest / size, float(patch));
-        float here = water.foam.x < 0.5 ? foamA.SampleGrad(uv, acrossX / size, acrossY / size).r
-                                        : foamB.SampleGrad(uv, acrossX / size, acrossY / size).r;
-        foam = max(foam, here * saturate(patchShare(patch, depth, gust)));
-    }
-    return foam;
+// The foam on the main waves here, read smoothly between its points up close, where each spans many
+// pixels, and averaged over what the pixel covers further off; `blur` times wider, for the glow of
+// the bubbles under it.
+float foamAt(float2 rest, float2 acrossX, float2 acrossY, float blur) {
+    float size = water.sizes.x;
+    float3 uv = float3(rest / size, 0.0);
+    float2 gx = acrossX / size * blur, gy = acrossY / size * blur;
+    bool magnified = max(length(gx), length(gy)) * float(kWavePoints) < 1.0;
+    if (water.foam.x < 0.5) return magnified ? sampleSmooth(foamA, uv.xy, 0.0).r : foamA.SampleGrad(uv, gx, gy).r;
+    return magnified ? sampleSmooth(foamB, uv.xy, 0.0).r : foamB.SampleGrad(uv, gx, gy).r;
+}
+
+// The bubble pattern here, averaged over what the pixel covers, drawn out along the wind by
+// `streak` (0 to 1) to twice as long.
+float bubblesAt(float2 xz, float2 acrossX, float2 acrossY, float streak) {
+    float2 along = water.wind.xy, side = float2(-along.y, along.x);
+    float2x2 toPattern = float2x2(along / ((1.0 + streak) * kBubbleTile), side / kBubbleTile);
+    return bubbles.SampleGrad(float3(mul(toPattern, xz), 0.0), mul(toPattern, acrossX), mul(toPattern, acrossY)).r;
 }
 
 [shader("fragment")]
@@ -278,28 +286,42 @@ FragmentOutput fragmentMain(VertexOutput input) {
     float3 body = water.scattering.rgb / extinction * (1.0 - up) * entering / kPi * 0.33;
     color += body * (1.0 - reflectance);
     float3 through = down * up * (1.0 - reflectance);
+    // Bubbles carried under by breaking crests light up the water around and under the foam, in the
+    // water's own color as they scatter its light back up, outlasting the foam above them.
+    float bubbled = saturate(foamAt(input.rest, acrossX, acrossY, 6.0) * 1.5);
+    color += water.foamGlow.rgb * water.foamLook.y * bubbled * entering / kPi * (1.0 - reflectance);
 
-    // Foam: sparse flecks where the water is only a few centimeters deep, drifting, the edge pushed
-    // up and back as the waves come in; and whitecaps, where crests have broken. Both break up into
-    // lace by a pattern of bubbles and gaps drifting with the surface: fresh foam is nearly solid,
-    // and as it fades only the densest of the lace is left. Where a pixel spans more than the
-    // pattern, it gives way to its average, so far foam is an even haze of white, not a shimmer.
+    // Foam: along the shore where the water is only a few centimeters deep, its edge pushed up and
+    // back as the waves come in, and whitecaps where the main crests have broken. Both are drawn by
+    // the bubble pattern: thick, fresh foam covers nearly all of it; as foam thins, only the film
+    // between the biggest holes is left, as lace with soft edges. Where a pixel spans many bubbles,
+    // it's their average, as much white as there is foam, not a shimmer.
     float time = water.placement.z;
-    float2 drift = water.wind.xy * water.wind.z * water.foam.w * time;
     float surge = 0.035 * sin(time * 1.3 + dot(input.rest, float2(0.31, 0.47))) + 0.03 * noise(input.rest * 0.9 + time * 0.2);
     float edge = 1.0 - smoothstep(0.0, 0.07, depth - surge);
-    float lace = noise((input.rest - drift) * 6.3) * 0.55 + noise((input.rest - drift) * 17.0 + 31.0) * 0.45;
     float spans = length(fwidth(input.spacing));
-    float far = saturate(spans * 6.0);
-    lace = lerp(lace, 0.5, far);
-    float shoreFoam = saturate(smoothstep(0.72, 0.9, lace) * edge * 0.7);
-    // Fresh foam is nearly solid; fading, it thins and opens into lace, with soft edges. Far off,
-    // where a pixel spans many flecks, it's their average: as much white as there is foam.
-    float whitecaps = whitecapsAt(input.rest, acrossX, acrossY, depth, gust);
-    float capFoam = lerp(saturate((whitecaps - lace * 0.7) * 2.5) * whitecaps, whitecaps, far);
-    float foam = max(shoreFoam, capFoam);
-    // Foam is lit as a rough white surface on the wave, so it follows the sea's shape.
-    float3 foamLight = 0.75 * (sun * saturate(dot(normal, toSun)) * shade + skyAbove * (0.5 + 0.5 * normal.y)) / kPi;
+    float far = saturate((spans - 0.03) / 0.2);
+    float pattern = bubblesAt(input.rest, acrossX, acrossY, water.foamLook.z);
+    // The pattern's edges kept crisp at any distance: about a pixel wide.
+    float edgeWidth = max(fwidth(pattern), 0.01);
+    float caps = foamAt(input.rest, acrossX, acrossY, 1.0) * saturate(patchShare(0, depth, gust));
+    float shore = edge * 0.6;
+    float overCaps = pattern - 1.0 + caps, overShore = pattern - 1.0 + shore;
+    float capFoam = lerp(saturate(overCaps / edgeWidth + 0.5) * saturate(caps * 20.0), caps, far);
+    float shoreFoam = lerp(saturate(overShore / edgeWidth + 0.5) * saturate(shore * 20.0), shore, far) * 0.8;
+    // Film is thin near a hole's edge and thick away from it: thin, it's dimmer and lets some of the
+    // water through, and the foam stands up in a little relief where it thickens.
+    float over = max(overCaps, overShore);
+    float thick = lerp(saturate(over * 5.0), 0.7, far);
+    float foam = max(shoreFoam, capFoam) * lerp(0.75, 1.0, thick);
+    float2 change = float2(ddx(thick), ddy(thick));
+    float across = acrossX.x * acrossY.y - acrossX.y * acrossY.x;
+    float2 rise = abs(across) > 1e-12 ? float2(change.x * acrossY.y - change.y * acrossX.y, change.y * acrossX.x - change.x * acrossY.x) / across : 0.0;
+    float3 foamNormal = normalize(normal - float3(rise.x, 0.0, rise.y) * 0.02 * (1.0 - far));
+    // Foam is a rough surface on the wave sending back a share of the light, as measured on real foam;
+    // light wraps a little past where it faces the sun, as it scatters through the bubbles.
+    float facing = saturate((dot(foamNormal, toSun) + 0.3) / 1.3);
+    float3 foamLight = water.foamLook.x * lerp(0.8, 1.0, thick) * (sun * facing * shade + skyAbove * (0.5 + 0.5 * foamNormal.y)) / kPi;
     color = lerp(color, foamLight, foam);
     through *= 1.0 - foam;
 

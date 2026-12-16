@@ -124,6 +124,11 @@ class WaterLab final : public Island {
     tuning.bind("water.wind_turn", windTurn_);
     tuning.bind("water.fetch_km", fetchKm_);
     tuning.bind("ground.color", groundColor_);
+    tuning.bind("whitecaps.amount", whitecaps_.amount);
+    tuning.bind("whitecaps.fade", whitecaps_.fade);
+    tuning.bind("whitecaps.albedo", whitecaps_.albedo);
+    tuning.bind("whitecaps.glow", whitecaps_.glow);
+    tuning.bind("whitecaps.glow_color", whitecaps_.glowColor);
     // The coast faces the open sea at its azimuth, so north is that far round from the sea's way.
     float turn = glm::radians(seaAzimuth_ - 180.0f);
     north_ = glm::vec3(std::sin(turn), 0.0f, std::cos(turn));
@@ -226,6 +231,7 @@ class WaterLab final : public Island {
     water.fetch = fetchKm_ * 1000.0f;
     water.absorption = absorption_;
     water.scattering = scattering_;
+    water.whitecaps = whitecaps_;
     water.ground = coast_.heights();
     return water;
   }
@@ -307,6 +313,7 @@ class WaterLab final : public Island {
   float windTurn_ = 45.0f;
   float fetchKm_ = 30.0f;
   glm::vec3 groundColor_{0.18f};
+  render::Water::Whitecaps whitecaps_;
 };
 
 }  // namespace

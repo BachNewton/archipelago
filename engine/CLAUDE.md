@@ -68,13 +68,19 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   Donelan and Banner's spread of directions), turned by inverse Fourier transforms into three
   repeating patches of unrelated sizes, so no repeat lines up from any height, their points
   moving sideways toward the crests to sharpen them, held back short of folding the surface over
-  itself (which drew lumpy, cauliflower crests). Where a crest is squeezed past breaking, foam is
-  born in a picture per patch kept from frame to frame, fading where it was born as the crest runs
-  on, so whitecaps trail foam behind them; the breaking point rises with the wind, after the
-  Beaufort scale's descriptions (scattered white horses from about 4 m/s, white crests everywhere
-  by 11). Fresh foam is nearly solid and opens into drifting lace as it fades; far off it's an even
-  veil. A first frame grows its foam over a few seconds of the waves moving, so a still shows it as
-  motion does. The largest is sized to the sea's main waves,
+  itself (which drew lumpy, cauliflower crests). Whitecaps (`Water::whitecaps`) come from the sea's main
+  crests, the largest patch's, never from the ripples riding them: where one squeezes past
+  breaking, foam builds up in a picture of that patch kept from frame to frame, spreading a
+  little and fading where it was born as the crest runs on. The breaking point is set from the
+  wind so foam covers the share of sea real whitecaps do (Monahan's measurements, 1% at 10 m/s,
+  leveling off near 12% in the strongest winds), times `amount`, at any fetch: the patch's squeeze
+  is spread as a bell curve as wide as its slopes, and foam lingers over more of a short-period
+  sea, whose crests break again before it fades (fitted by simulating the foam). Foam is drawn by
+  revealing a bubble pattern by its amount, with edges a pixel wide: solid when thick, opening into
+  a network of film around holes as it thins, standing in slight relief, its average far off; it sends back about half the light, as real foam does, and from
+  about 12 m/s is drawn out in streaks along the wind. Bubbles under it light up the water in its
+  own color. A first frame grows its foam over several seconds of the waves moving, so a still
+  shows it as motion does. The largest is sized to the sea's main waves,
   about 15 of them across (100 to 400 m), and always holds them: in a smaller patch their repeat
   showed from afar. Gusts drift across with the wind as streaks along it, varying the shorter
   waves: ruffled stretches and calmer ones, cat's paws on a calm. The patches are read averaged

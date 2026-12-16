@@ -173,6 +173,14 @@ struct Water {
   // other directions: absorbing blue and scattering more makes the murky green-brown of the Baltic.
   glm::vec3 absorption{0.45f, 0.12f, 0.3f};
   glm::vec3 scattering{0.25f, 0.3f, 0.25f};
+  // Whitecaps: foam where the sea's main crests break, persisting, spreading and fading behind them.
+  struct Whitecaps {
+    float amount = 1.0f;  // times the share of the sea real whitecaps cover at this wind (Monahan's)
+    float fade = 4.0f;    // seconds foam takes to fade to about a third
+    float albedo = 0.5f;  // the share of light fresh foam sends back, as measured on real foam
+    float glow = 0.08f;   // how brightly the bubbles under foam light up the water
+    glm::vec3 glowColor{-1.0f};  // their color; negative for the water's own, from its absorption
+  } whitecaps;
   std::shared_ptr<const HeightMap> ground;  // none: deep everywhere
 };
 

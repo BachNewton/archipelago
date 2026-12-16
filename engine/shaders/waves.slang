@@ -21,9 +21,11 @@
 [[vk::binding(5, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> slopesOut;
 // Per patch: the slopes squared and multiplied, for their spread once averaged.
 [[vk::binding(6, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> momentsOut;
-// Per patch: the foam on it, 0 to 1, in two pictures taking turns, each frame's from the other's.
+// The foam on the largest patch, 0 to 1, in two pictures taking turns, each frame's from the other's.
 [[vk::binding(7, 0)]] [[vk::image_format("r16f")]] RWTexture2DArray<float> foamA;
 [[vk::binding(8, 0)]] [[vk::image_format("r16f")]] RWTexture2DArray<float> foamB;
+// The bubble pattern foam is drawn with, worked out once.
+[[vk::binding(9, 0)]] [[vk::image_format("r16f")]] RWTexture2DArray<float> bubblesOut;
 
 // One step of the waves: the time they're worked out for (usually the frame's; earlier ones while
 // the foam is grown afresh), which foam picture it writes, and how many seconds it moves foam on.
@@ -198,19 +200,96 @@ void assembleMain(uint3 id: SV_DispatchThreadID) {
     momentsOut[id] = float4(slope * slope, slope.x * slope.y, 0.0);
 }
 
-// Whitecaps: where this patch's surface is squeezed past breaking at a crest, foam is born; what
-// was there fades. It stays where it was born while the waves run on through it, so it trails
-// behind the crest that made it. (Moving it downwind as well meant resampling it between points
-// every frame, which blurred it into a haze.)
+// Whitecaps: where the sea's main crests, the largest patch's, squeeze past breaking, foam builds
+// up; the shorter waves only shape it, as they ride the main ones. What was there spreads a little
+// into its neighbors and fades. It stays where it was born while the waves run on through it, so
+// it trails behind the crest that made it.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void foamMain(uint3 id: SV_DispatchThreadID) {
-    float4 moved = displacementOut[id];
-    float4 slopes = slopesOut[id];
+    uint3 at = uint3(id.xy, 0);
+    float4 moved = displacementOut[at];
+    float4 slopes = slopesOut[at];
     float squeeze = (1.0 + slopes.z) * (1.0 + slopes.w) - moved.w * moved.w;
-    float breaking = saturate((water.foam.z - squeeze) / 0.12);
-    float before = waveStep.into == 0 ? foamB[id] : foamA[id];
-    float foam = max(before * exp(-waveStep.seconds / water.foam.y), breaking);
-    if (waveStep.into == 0) foamA[id] = foam;
-    else foamB[id] = foam;
+    float breaking = saturate((water.foam.z - squeeze) / kBreakingWidth);
+    float seconds = waveStep.seconds;
+    uint last = kWavePoints - 1;
+    uint3 left = uint3((id.x + last) & last, id.y, 0), right = uint3((id.x + 1) & last, id.y, 0);
+    uint3 up = uint3(id.x, (id.y + last) & last, 0), down = uint3(id.x, (id.y + 1) & last, 0);
+    float before, around;
+    if (waveStep.into == 0) {
+        before = foamB[at];
+        around = (foamB[left] + foamB[right] + foamB[up] + foamB[down]) * 0.25;
+    } else {
+        before = foamA[at];
+        around = (foamA[left] + foamA[right] + foamA[up] + foamA[down]) * 0.25;
+    }
+    float between = water.sizes.x / float(kWavePoints);
+    float spread = min(water.foam.w * seconds / between, 0.5);
+    float foam = lerp(before, around, spread) * exp(-seconds / water.foam.y) + kFoamBirth * seconds * breaking;
+    foam = min(foam, 1.0);
+    if (waveStep.into == 0) foamA[at] = foam;
+    else foamB[at] = foam;
+}
+
+// A point's own spot within a cell of a repeating grid `cells` across, from 0 to 1 each way.
+float2 cellSpot(int2 cell, int cells, uint salt) {
+    uint2 wrapped = uint2((cell % cells + cells) % cells);
+    uint seed = hash(wrapped.x + 1024u * wrapped.y + salt);
+    return float2(float(hash(seed) & 0xFFFFu), float(hash(seed ^ 0x5bd1e995u) & 0xFFFFu)) / 65535.0;
+}
+
+// Smooth noise from 0 to 1 on a repeating grid `cells` across.
+float repeatingNoise(float2 p, int cells, uint salt) {
+    float2 at = p * float(cells);
+    int2 cell = int2(floor(at));
+    float2 f = at - float2(cell);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = cellSpot(cell, cells, salt).x, b = cellSpot(cell + int2(1, 0), cells, salt).x;
+    float c = cellSpot(cell + int2(0, 1), cells, salt).x, d = cellSpot(cell + int2(1, 1), cells, salt).x;
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+// How far a point is from the nearest and the second nearest of spots scattered one to a cell, in
+// cells, on a grid repeating `cells` across the picture.
+float2 nearestSpots(float2 p, int cells, uint salt) {
+    float2 at = p * float(cells);
+    int2 cell = int2(floor(at));
+    float nearest = 9.0, next = 9.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            int2 other = cell + int2(x, y);
+            float d = length(at - (float2(other) + 0.1 + 0.8 * cellSpot(other, cells, salt)));
+            next = d < nearest ? nearest : min(next, d);
+            nearest = min(nearest, d);
+        }
+    }
+    return float2(nearest, next);
+}
+
+// The bubble pattern foam is drawn with, 0 to 1, repeating: foam is a film between bubbles, so as it
+// thins it opens into holes of open water, irregular and of many sizes, leaving the film along their
+// borders as a network of lace, finely pocked by small bubbles. Foam shows where the pattern is above
+// a threshold that falls as there's more of it; the pattern is evened out, so foam drawn where it's
+// above 1 less the foam's amount covers as much of the water as there is foam.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void bubblesMain(uint3 id: SV_DispatchThreadID) {
+    float2 p = (float2(id.xy) + 0.5) / float(kBubblePoints);
+    float2 warp = float2(repeatingNoise(p, 6, 1u), repeatingNoise(p, 6, 2u)) - 0.5;
+    float2 big = nearestSpots(frac(p + warp * 0.08), 7, 17u);
+    float2 middle = nearestSpots(frac(p + warp * 0.04), 19, 91u);
+    float2 small = nearestSpots(p, 61, 313u);
+    float bigFilm = 1.0 - smoothstep(0.0, 1.0, saturate((big.y - big.x) / 0.55));
+    float middleFilm = 1.0 - smoothstep(0.0, 1.0, saturate((middle.y - middle.x) / 0.6));
+    float bubbles = smoothstep(0.0, 1.0, saturate(small.x / 0.45));
+    float pattern = bigFilm * 0.5 + middleFilm * 0.3 + bubbles * 0.12 + repeatingNoise(p, 64, 5u) * 0.08;
+    // The pattern's values at each sixteenth of the way up, measured.
+    const float levels[17] = {0.0169, 0.2192, 0.299, 0.3584, 0.406, 0.4448, 0.4843, 0.5301, 0.5742,
+                              0.6151, 0.6526, 0.6937, 0.7414, 0.7901, 0.8388, 0.8915, 0.9958};
+    float evened = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        if (pattern >= levels[i]) evened = (float(i) + saturate((pattern - levels[i]) / (levels[i + 1] - levels[i]))) / 16.0;
+    }
+    bubblesOut[uint3(id.xy, 0)] = evened;
 }

@@ -33,5 +33,9 @@ the Baltic near Helsinki, every feature a graphics toggle with its cost counted.
   stepping through a few) for the fetch, the open water the wind has crossed, from half a km in a
   sound among islands to 200 km, the Gulf's length, 30 km by default. The waves move whether the
   clock runs or not.
+- The whitecaps are tuning values (`[whitecaps]`): how much foam against the measured share for
+  the wind, how fast it fades, how much light it sends back, and the glow of the bubbles under it.
+  The defaults are the realistic set; a beautiful set (three times the foam, fading over 6 s,
+  brighter, a turquoise glow) is the alternative shown beside it.
 - Anti-aliasing stays on: the markers and boulders have edges it smooths.
 - The water is judged here alone: Skerry isn't used to compare or evaluate it while the lab runs.

@@ -32,11 +32,12 @@ constexpr std::array<float, kPatches> kPatchShares{1.0f, 1.0f / 5.68f, 1.0f / 34
 // How far points move sideways toward the crests, as a share of the waves' own motion: the crests
 // sharpen and the troughs widen, as on real wind waves.
 constexpr float kSideways = 0.85f;
-// Foam fades to a third in this many seconds; its lace drifts with the surface at this share of the
-// wind's speed. Grown afresh, it's grown over this many tenths of a second of the waves moving.
-constexpr float kFoamFade = 2.5f;
-constexpr int kFoamWarmUp = 30;
-constexpr float kFoamDrift = 0.03f;
+// Foam grown afresh is grown over this many tenths of a second of the waves moving, long enough
+// for it to come to as much as it holds in motion.
+constexpr int kFoamWarmUp = 80;
+// The bubble pattern foam is drawn with (kBubblePoints in water_data.slang), and its sizes.
+constexpr std::uint32_t kBubblePoints = 512;
+constexpr std::uint32_t kBubbleLevels = 10;
 // The waves repeat in time after this many seconds (kWaveRepeat in water_data.slang).
 constexpr double kWaveRepeat = 1000.0;
 
@@ -53,6 +54,8 @@ struct WaterData {
   glm::vec4 peak;
   glm::vec4 gusts;
   glm::vec4 foam;
+  glm::vec4 foamLook;
+  glm::vec4 foamGlow;
 };
 
 // Matches WaveStep in waves.slang.
@@ -77,12 +80,69 @@ glm::vec3 spectrumPeak(float speed, float fetch) {
   return {peak, alpha, peak * peak / kGravity};
 }
 
+// JONSWAP's density of the sea's height variance at a frequency (as in waves.slang).
+float jonswap(float omega, glm::vec3 peak) {
+  float sigma = omega <= peak.x ? 0.07f : 0.09f;
+  float r = std::exp(-(omega - peak.x) * (omega - peak.x) / (2.0f * sigma * sigma * peak.x * peak.x));
+  return peak.y * kGravity * kGravity / std::pow(omega, 5.0f) * std::exp(-1.25f * std::pow(peak.x / omega, 4.0f)) * std::pow(3.3f, r);
+}
+
+// Where a normal distribution has this share of its values below, in standard deviations from its
+// middle (Acklam's approximation, good to about one part in a billion).
+float belowShare(double share) {
+  share = std::clamp(share, 1e-9, 1.0 - 1e-9);
+  constexpr double a[] = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02,
+                          -3.066479806614716e+01, 2.506628277459239e+00};
+  constexpr double b[] = {-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01,
+                          -1.328068155288572e+01};
+  constexpr double c[] = {-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549671010676063e+00,
+                          4.374664141464968e+00, 2.938163982698783e+00};
+  constexpr double d[] = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00};
+  auto tail = [&](double q) {
+    return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+  };
+  if (share < 0.02425) return static_cast<float>(tail(std::sqrt(-2.0 * std::log(share))));
+  if (share > 1.0 - 0.02425) return static_cast<float>(-tail(std::sqrt(-2.0 * std::log(1.0 - share))));
+  double q = share - 0.5, r = q * q;
+  return static_cast<float>((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q /
+                            (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0));
+}
+
+// The squeeze below which the main patch's crests break, so that foam covers about the share of the
+// sea real whitecaps do at this wind, times `amount`: Monahan and O'Muircheartaigh's 3.84e-6 U^3.41
+// (1% at 10 m/s), leveling off toward 12% in the strongest winds, as later measurements found. The
+// squeeze across the patch is spread as a bell curve about 1, as wide as the sideways push times its
+// waves' root mean square slope. Foam lasting covers more than is breaking at any moment, the more
+// the shorter the waves' period, as a short crest breaks again on its next pass before its foam has
+// faded, and a little less where breaking is rare and its patches small (measured by simulating the
+// foam over winds from 8 to 32 m/s and fetches from half a km to 200).
+float breaksBelow(float speed, glm::vec3 peak, float lowest, float highest, float amount, float fade) {
+  if (speed < 0.5f || amount <= 0.0f) return -1.0f;
+  constexpr int kSteps = 256;
+  float from = std::log(std::sqrt(kGravity * lowest)), to = std::log(std::sqrt(kGravity * highest)), step = (to - from) / kSteps;
+  float slopes = 0.0f;
+  for (int i = 0; i < kSteps; ++i) {
+    float omega = std::exp(from + (static_cast<float>(i) + 0.5f) * step);
+    float k = omega * omega / kGravity;
+    slopes += k * k * jonswap(omega, peak) * omega * step;
+  }
+  float spread = kSideways * std::sqrt(slopes);
+  float measured = 3.84e-6f * std::pow(speed, 3.41f);
+  float covered = std::min(measured / (1.0f + measured / 0.12f) * amount, 0.5f);
+  float lasting = 7.8f * std::pow(2.0f * std::numbers::pi_v<float> / peak.x, -0.4f) * fade / 4.0f;
+  float breaking = covered / lasting;
+  constexpr float kRare = 0.004f;
+  if (breaking < kRare) breaking = std::pow(covered * std::pow(kRare, 0.3f) / lasting, 1.0f / 1.3f);
+  return 1.0f + spread * belowShare(breaking);
+}
+
 // An image holding a picture per layer, with `levels` sizes of each.
-GpuImage createLayered(Gpu& gpu, VkFormat format, std::uint32_t layers, std::uint32_t levels, VkImageUsageFlags usage) {
+GpuImage createLayered(Gpu& gpu, VkFormat format, std::uint32_t layers, std::uint32_t levels, VkImageUsageFlags usage,
+                       std::uint32_t points = kWavePoints) {
   VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   info.imageType = VK_IMAGE_TYPE_2D;
   info.format = format;
-  info.extent = {kWavePoints, kWavePoints, 1};
+  info.extent = {points, points, 1};
   info.mipLevels = levels;
   info.arrayLayers = layers;
   info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -152,11 +212,7 @@ float Water::waveHeight() const {
   float variance = 0.0f;
   for (int i = 0; i < kSteps; ++i) {
     float omega = std::exp(from + (static_cast<float>(i) + 0.5f) * step);
-    float sigma = omega <= peak.x ? 0.07f : 0.09f;
-    float r = std::exp(-(omega - peak.x) * (omega - peak.x) / (2.0f * sigma * sigma * peak.x * peak.x));
-    float density = peak.y * kGravity * kGravity / std::pow(omega, 5.0f) * std::exp(-1.25f * std::pow(peak.x / omega, 4.0f)) *
-                    std::pow(3.3f, r);
-    variance += density * omega * step;
+    variance += jonswap(omega, peak) * omega * step;
   }
   return 4.0f * std::sqrt(variance);
 }
@@ -164,7 +220,8 @@ float Water::waveHeight() const {
 WaterRenderer::WaterRenderer(Gpu& gpu, VkDescriptorSetLayout frameLayout, Target target)
     : gpu_(gpu), target_(target), frameLayout_(frameLayout) {
   VkDevice device = gpu_.device();
-  // The water's data, the ground's heights, the waves' three pictures and the two foam pictures.
+  // The water's data, the ground's heights, the waves' three pictures, the two foam pictures and
+  // the bubble pattern.
   constexpr VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutBinding bindings[] = {
       {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, both, nullptr},
@@ -174,12 +231,13 @@ WaterRenderer::WaterRenderer(Gpu& gpu, VkDescriptorSetLayout frameLayout, Target
       {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, both, nullptr},
       {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, both, nullptr},
       {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, both, nullptr},
+      {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, both, nullptr},
   };
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 7;
+  layoutInfo.bindingCount = 8;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout_), "Creating the water's layout");
-  VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kFramesInFlight}};
+  VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7 * kFramesInFlight}};
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   poolInfo.maxSets = kFramesInFlight;
   poolInfo.poolSizeCount = 2;
@@ -291,7 +349,7 @@ WaterRenderer::~WaterRenderer() {
   for (VkImageView view : storeViews_) {
     if (view) vkDestroyImageView(device, view, nullptr);
   }
-  for (GpuImage* image : {&spectrum_, &fieldsA_, &fieldsB_, &displacement_, &slopes_, &moments_, &foam_[0], &foam_[1]}) destroyImage(gpu_, *image);
+  for (GpuImage* image : {&spectrum_, &fieldsA_, &fieldsB_, &displacement_, &slopes_, &moments_, &foam_[0], &foam_[1], &bubbles_}) destroyImage(gpu_, *image);
 }
 
 void WaterRenderer::createWaves() {
@@ -305,10 +363,11 @@ void WaterRenderer::createWaves() {
   displacement_ = createLayered(gpu_, VK_FORMAT_R16G16B16A16_SFLOAT, kPatches, kWaveLevels, drawn);
   slopes_ = createLayered(gpu_, VK_FORMAT_R16G16B16A16_SFLOAT, kPatches, kWaveLevels, drawn);
   moments_ = createLayered(gpu_, VK_FORMAT_R16G16B16A16_SFLOAT, kPatches, kWaveLevels, drawn);
-  for (GpuImage& foam : foam_) foam = createLayered(gpu_, VK_FORMAT_R16_SFLOAT, kPatches, kWaveLevels, drawn);
-  const GpuImage* drawnImages[] = {&displacement_, &slopes_, &moments_, &foam_[0], &foam_[1]};
-  for (std::size_t i = 0; i < 5; ++i) {
-    storeViews_[i] = fullSizeView(gpu_, *drawnImages[i], i < 3 ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R16_SFLOAT, kPatches);
+  for (GpuImage& foam : foam_) foam = createLayered(gpu_, VK_FORMAT_R16_SFLOAT, 1, kWaveLevels, drawn);
+  bubbles_ = createLayered(gpu_, VK_FORMAT_R16_SFLOAT, 1, kBubbleLevels, drawn, kBubblePoints);
+  const GpuImage* drawnImages[] = {&displacement_, &slopes_, &moments_, &foam_[0], &foam_[1], &bubbles_};
+  for (std::size_t i = 0; i < 6; ++i) {
+    storeViews_[i] = fullSizeView(gpu_, *drawnImages[i], i < 3 ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R16_SFLOAT, i < 3 ? kPatches : 1);
   }
 
   // The patches repeat, and are read averaged over what each pixel covers, stretched along the
@@ -320,14 +379,14 @@ void WaterRenderer::createWaves() {
   samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
   samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
   samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-  samplerInfo.maxLod = static_cast<float>(kWaveLevels);
+  samplerInfo.maxLod = static_cast<float>(kBubbleLevels);
   samplerInfo.anisotropyEnable = gpu_.anisotropy() > 1.0f ? VK_TRUE : VK_FALSE;
   samplerInfo.maxAnisotropy = gpu_.anisotropy();
   check(vkCreateSampler(device, &samplerInfo, nullptr, &waveSampler_), "Creating the waves' sampler");
 
-  // The water's data, then the spectrum, the two working pictures, the three drawn-from pictures
-  // and the two foam pictures, to write.
-  constexpr std::uint32_t kStorage = 8;
+  // The water's data, then the spectrum, the two working pictures, the three drawn-from pictures,
+  // the two foam pictures and the bubble pattern, to write.
+  constexpr std::uint32_t kStorage = 9;
   VkDescriptorSetLayoutBinding bindings[1 + kStorage];
   bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   for (std::uint32_t i = 1; i <= kStorage; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -350,11 +409,11 @@ void WaterRenderer::createWaves() {
   check(vkAllocateDescriptorSets(device, &allocateInfo, wavesSets_.data()), "Allocating the waves' sets");
 
   VkImageView storage[kStorage] = {spectrum_.view, fieldsA_.view,  fieldsB_.view,  storeViews_[0],
-                                   storeViews_[1], storeViews_[2], storeViews_[3], storeViews_[4]};
-  // The surface reads the three drawn-from pictures and both foam pictures, its data saying which
-  // holds the newest foam.
-  constexpr std::uint32_t kSampled = 5;
-  VkImageView sampled[kSampled] = {displacement_.view, slopes_.view, moments_.view, foam_[0].view, foam_[1].view};
+                                   storeViews_[1], storeViews_[2], storeViews_[3], storeViews_[4], storeViews_[5]};
+  // The surface reads the three drawn-from pictures, both foam pictures, its data saying which
+  // holds the newest foam, and the bubble pattern.
+  constexpr std::uint32_t kSampled = 6;
+  VkImageView sampled[kSampled] = {displacement_.view, slopes_.view, moments_.view, foam_[0].view, foam_[1].view, bubbles_.view};
   for (std::uint32_t frame = 0; frame < kFramesInFlight; ++frame) {
     VkDescriptorBufferInfo bufferInfo{data_[frame].buffer, 0, sizeof(WaterData)};
     VkDescriptorImageInfo storageInfo[kStorage], sampledInfo[kSampled];
@@ -391,10 +450,11 @@ void WaterRenderer::createWavePipelines(std::span<const std::uint32_t> spirv) {
   columnsPipeline_ = createComputePipeline(gpu_, spirv, "fourierColumnsMain", wavesPipelineLayout_);
   assemblePipeline_ = createComputePipeline(gpu_, spirv, "assembleMain", wavesPipelineLayout_);
   foamPipeline_ = createComputePipeline(gpu_, spirv, "foamMain", wavesPipelineLayout_);
+  bubblesPipeline_ = createComputePipeline(gpu_, spirv, "bubblesMain", wavesPipelineLayout_);
 }
 
 void WaterRenderer::destroyWavePipelines() {
-  for (VkPipeline* pipeline : {&spectrumPipeline_, &evolvePipeline_, &rowsPipeline_, &columnsPipeline_, &assemblePipeline_, &foamPipeline_}) {
+  for (VkPipeline* pipeline : {&spectrumPipeline_, &evolvePipeline_, &rowsPipeline_, &columnsPipeline_, &assemblePipeline_, &foamPipeline_, &bubblesPipeline_}) {
     if (*pipeline) vkDestroyPipeline(gpu_.device(), *pipeline, nullptr);
     *pipeline = VK_NULL_HANDLE;
   }
@@ -415,15 +475,30 @@ void WaterRenderer::recordWaves(VkCommandBuffer commands, std::uint32_t frame, b
   constexpr VkPipelineStageFlags2 transfer = VK_PIPELINE_STAGE_2_BLIT_BIT;
   constexpr VkAccessFlags2 storage = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
   if (!wavesStarted_) {
-    for (const GpuImage* image : {&spectrum_, &fieldsA_, &fieldsB_, &displacement_, &slopes_, &moments_, &foam_[0], &foam_[1]}) {
+    for (const GpuImage* image : {&spectrum_, &fieldsA_, &fieldsB_, &displacement_, &slopes_, &moments_, &foam_[0], &foam_[1], &bubbles_}) {
       imageBarrier(commands, image->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                    VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, compute | transfer, storage | VK_ACCESS_2_TRANSFER_WRITE_BIT);
     }
     // Both foam pictures start clear.
     VkClearColorValue clear{};
-    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, kPatches};
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     for (const GpuImage& foam : foam_) vkCmdClearColorImage(commands, foam.image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
     memoryBarrier(commands, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, compute, storage);
+    // The bubble pattern, once, with its smaller averaged copies.
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, wavesPipelineLayout_, 0, 1, &wavesSets_[frame], 0, nullptr);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, bubblesPipeline_);
+    vkCmdDispatch(commands, groups(kBubblePoints), groups(kBubblePoints), 1);
+    memoryBarrier(commands, compute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, transfer, VK_ACCESS_2_TRANSFER_READ_BIT);
+    for (std::uint32_t level = 1; level < kBubbleLevels; ++level) {
+      auto from = static_cast<std::int32_t>(kBubblePoints >> (level - 1)), to = static_cast<std::int32_t>(kBubblePoints >> level);
+      VkImageBlit blit{};
+      blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+      blit.srcOffsets[1] = {from, from, 1};
+      blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+      blit.dstOffsets[1] = {to, to, 1};
+      vkCmdBlitImage(commands, bubbles_.image, VK_IMAGE_LAYOUT_GENERAL, bubbles_.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
+      memoryBarrier(commands, transfer, VK_ACCESS_2_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_2_TRANSFER_READ_BIT);
+    }
     wavesStarted_ = true;
     newSpectrum = true;
   }
@@ -445,7 +520,7 @@ void WaterRenderer::recordWaves(VkCommandBuffer commands, std::uint32_t frame, b
     step(rowsPipeline_, 1, kWavePoints, kPatches * 2);
     step(columnsPipeline_, 1, kWavePoints, kPatches * 2);
     step(assemblePipeline_, groups(kWavePoints), groups(kWavePoints), kPatches);
-    step(foamPipeline_, groups(kWavePoints), groups(kWavePoints), kPatches);
+    step(foamPipeline_, groups(kWavePoints), groups(kWavePoints), 1);
     newestFoam_ = waveStep.into;
   };
   // With no foam yet, or after the water's time jumped, the foam is grown over the last few
@@ -463,9 +538,12 @@ void WaterRenderer::recordWaves(VkCommandBuffer commands, std::uint32_t frame, b
     blit.srcOffsets[1] = {from, from, 1};
     blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, kPatches};
     blit.dstOffsets[1] = {to, to, 1};
-    for (const GpuImage* image : {&displacement_, &slopes_, &moments_, &foam_[newestFoam_]}) {
+    for (const GpuImage* image : {&displacement_, &slopes_, &moments_}) {
       vkCmdBlitImage(commands, image->image, VK_IMAGE_LAYOUT_GENERAL, image->image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
     }
+    blit.srcSubresource.layerCount = blit.dstSubresource.layerCount = 1;
+    vkCmdBlitImage(commands, foam_[newestFoam_].image, VK_IMAGE_LAYOUT_GENERAL, foam_[newestFoam_].image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
+                   VK_FILTER_LINEAR);
     memoryBarrier(commands, transfer, VK_ACCESS_2_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_2_TRANSFER_READ_BIT);
   }
   memoryBarrier(commands, compute | transfer, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -575,13 +653,16 @@ void WaterRenderer::prepare(VkCommandBuffer commands, std::uint32_t frame, const
   float seconds = water.time - foamTime_;
   if (foamTime_ < 0.0f || seconds < 0.0f || seconds > 1.0f) seconds = -1.0f;
   foamTime_ = std::max(water.time, 0.0f);
-  // Whitecaps as the Beaufort scale describes them: none below a gentle breeze, scattered white
-  // horses from about 4 m/s, many by 8, white crests everywhere by 11 and foam blown in streaks
-  // beyond. A crest breaks once its patch's surface is squeezed below this, which rises with the
-  // wind toward 0.75; a patch's crests are squeezed below 0.71 over about a hundredth of it and
-  // below 0.89 over a tenth, and the foam they leave as they run on covers several times as much.
-  float breaksBelow = speed < 4.0f ? -1.0f : 0.75f - 0.35f * std::exp(-(speed - 4.0f) / 3.5f);
-  data.foam = glm::vec4(0.0f, kFoamFade, breaksBelow, kFoamDrift);
+  // Whitecaps: crests of the main patch break below a squeeze set for the share of sea foam covers
+  // at this wind; foam spreads a little faster the longer the main waves, and from about 12 m/s is
+  // drawn out in streaks along the wind, as the Beaufort scale has it from force 7.
+  const Water::Whitecaps& caps = water.whitecaps;
+  float fade = std::max(caps.fade, 0.1f);
+  data.foam = glm::vec4(0.0f, fade, breaksBelow(speed, peak, 2.0f * pi / sizes[0], first, caps.amount, fade),
+                        std::clamp(0.025f * mainWave, 0.1f, 2.0f));
+  data.foamLook = glm::vec4(caps.albedo, caps.glow, std::clamp((speed - 12.0f) / 8.0f, 0.0f, 1.0f), 0.0f);
+  glm::vec3 glow = caps.glowColor.x < 0.0f ? glm::exp(-water.absorption * 0.6f) : caps.glowColor;
+  data.foamGlow = glm::vec4(glow, 0.0f);
   // The GPU reads the data only once the frame is submitted, so it's written after recording the
   // waves, which decides which foam picture ends up the newest.
   recordWaves(commands, frame, newSpectrum, waveTime, seconds);
