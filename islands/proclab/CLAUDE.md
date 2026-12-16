@@ -38,9 +38,23 @@ adding to how the world is generated, learning about the process along the way (
   hundreds of kilometers. Tiles keep their true places in the world. The land's formula and the
   tiles' places are worked out in single precision, a few centimeters' rounding at 500 km and a
   quarter of a meter at 4,000 km, finer than even the finest cells out to about 1,000 km.
-- Every tile works out the land's every octave, however far apart its points: leaving out a far
-  tile's octaves finer than its cells lowers and flattens distant peaks rather than averaging
-  them, since the ridges and the mountains' steepening are worked out from the finer noise.
+- The mountains' crests stop at about 300 m apart: finer ones wind across the slopes in every
+  direction, like wrinkles once tiles are fine enough to show them. Gullies take their place, from
+  160 m apart down to 10 m, carved down the slope of the land without them, each running down the
+  one it branches from (Rune Skovbo Johansen's erosion filter, `src/erosion.cpp`, the one file under
+  his license, the Mozilla Public License 2.0, which the credits page carries). They're as deep as
+  the crests they replace, so they're where those were: on the mountains, none on the lowland. The
+  ground shows them too, chosen against grooves in shape alone: darker in the gullies, where water,
+  soil and loose stone gather and grass and snow reach further; paler on the dry spurs between,
+  bare rock sooner. Working a mountain point out takes the land without gullies five times, for
+  its slope and curve, and the gullies' waves: several times the work of a point before, all in
+  the tile threads; drawing costs the same.
+- Every tile works out the land's every octave and every gully, however far apart its points:
+  leaving out a far tile's octaves finer than its cells lowers and flattens distant peaks rather
+  than averaging them, since the ridges and the mountains' steepening are worked out from the finer
+  noise. Gullies finer than a far tile's points come out as speckle and stair-steps along their
+  colors; faded out instead, to their average, the mountains looked as plain as a coarser level of
+  detail, which the owner judged worse. Fine detail far off is for drawing per pixel (`plan.md`).
 - Level of detail is the lever for speed: `land.detail`, the "Land detail" slider in the debug
   menu, with each setting's cost counted. Triangles grow with its square: at the ultrawide's size,
   the opening view draws 0.45 million at 2, 1.4 million at 4 and 4.8 million at 8. A frame rate

@@ -89,6 +89,15 @@ work = ["\"An Image Synthesizer\" (1985) and \"Improving Noise\" (2002)",
         "\"Value Noise Derivatives\" and his articles on terrain, iquilezles.org"]
 gives = "The Procedural Generation Lab's land: Perlin's noise makes its hills, Musgrave's ridged multifractal sharpens its mountain crests, and Quílez's noise that knows its own slope wears its slopes smooth as water would."
 
+[[idea]]
+name = "Gullies"
+by = "Rune Skovbo Johansen"
+work = ["his erosion filter and Phacelle noise (2025), shadertoy.com/view/wXcfWn",
+        "\"Fast and Gorgeous Erosion Filter\" (2026), blog.runevision.com"]
+gives = "The gullies carved down the Procedural Generation Lab's mountains, each running down the slope of the one it branches from, and the pale spurs and darker gullies of their ground. Its code is his, carried into C++."
+license = "Mozilla Public License 2.0"
+notice = "erosion-filter.txt"
+
 [[font]]
 name = "JetBrains Mono"
 by = "Philipp Nurullin, Konstantin Bulenkov and JetBrains"

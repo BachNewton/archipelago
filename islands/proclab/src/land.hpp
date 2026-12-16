@@ -1,5 +1,7 @@
 #pragma once
 
+#include "erosion.hpp"
+
 #include <archipelago/render/scene.hpp>
 
 #include <array>
@@ -14,15 +16,30 @@ class Terrain {
  public:
   explicit Terrain(std::uint32_t seed) : seed_(seed) {}
 
-  // Meters above sea level at a point, x and z in meters.
-  float height(float x, float z) const;
-  // The ground's color there, linear RGB, from its height and how steep it is (`up`, the upward
+  // The land at a point: its height in meters above sea level, and whether it's in a gully or on
+  // a spur between gullies.
+  struct Point {
+    float height = 0.0f;
+    float ridge = 0.0f;  // -1 in a gully's bottom, 1 on a spur's crest, 0 elsewhere
+  };
+  // x and z in meters.
+  Point at(float x, float z) const;
+  float height(float x, float z) const { return at(x, z).height; }
+  // The ground's color there, linear RGB, from the land there and how steep it is (`up`, the upward
   // part of its normal: 1 level, 0 a wall).
-  glm::vec3 color(float x, float z, float height, float up) const;
+  glm::vec3 color(float x, float z, Point point, float up) const;
 
   std::uint32_t seed() const { return seed_; }
 
  private:
+  // The land before erosion, with only the mountains' coarser crests, and how deep the gullies
+  // carved into it can be there.
+  struct Uncarved {
+    float height = 0.0f;
+    float depth = 0.0f;  // meters
+  };
+  Uncarved uncarved(glm::vec2 p) const;
+
   std::uint32_t seed_;
 };
 

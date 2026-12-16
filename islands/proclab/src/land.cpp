@@ -85,8 +85,9 @@ float eroded(glm::vec2 p, int octaves, std::uint32_t seed) {
 
 // Octaves of sharp crests: each the noise's zero line turned into a ridge, and each finer octave
 // stronger where the coarser crests already stand, so ridges branch off ridges and the valleys
-// between stay smooth (Musgrave's ridged multifractal). About 0 to 1.
-float ridged(glm::vec2 p, int octaves, std::uint32_t seed) {
+// between stay smooth (Musgrave's ridged multifractal). About 0 to 1. `weightAfter`, if given, is
+// how strongly a next, finer octave would show here, from 0 to 1.
+float ridged(glm::vec2 p, int octaves, std::uint32_t seed, float* weightAfter = nullptr) {
   float sum = 0.0f, amplitude = 0.5f, weight = 1.0f;
   for (int i = 0; i < octaves; ++i) {
     float ridge = 1.0f - std::min(std::abs(noise(p, seed + static_cast<std::uint32_t>(i)).x) * 1.5f, 1.0f);
@@ -96,16 +97,43 @@ float ridged(glm::vec2 p, int octaves, std::uint32_t seed) {
     amplitude *= 0.5f;
     p = turn(p) * 2.0f;
   }
+  if (weightAfter) *weightAfter = weight;
   return sum;
 }
 
 // Seeds for each part of the formula, apart from each other.
-constexpr std::uint32_t kWarp = 101, kRange = 211, kMountains = 307, kCrests = 353, kHills = 401, kSnowline = 503, kGreens = 601;
+constexpr std::uint32_t kWarp = 101, kRange = 211, kMountains = 307, kCrests = 353, kHills = 401, kSnowline = 503, kGreens = 601, kGullies = 701;
 
 }  // namespace
 
-float Terrain::height(float x, float z) const {
+// The mountains' crests: four octaves, from 2.5 km apart down to 300 m. Finer ones would wind
+// across the slopes in every direction, like wrinkles; gullies take their place, running downhill.
+constexpr int kCrestOctaves = 4;
+// The gullies' depth, against that of the first finer crest they take the place of.
+constexpr float kGullyDepth = 0.8f;
+// How sharply the land is told to be a ridge or a valley by how it curves, per meter of rise per
+// meter squared: ridge tops between gullies sharpen, valley floors deepen.
+constexpr float kRidgeOrValley = 20.0f;
+// How much gullies and spurs show in the ground's color.
+constexpr float kGullyColor = 2.0f;
+
+Terrain::Point Terrain::at(float x, float z) const {
   glm::vec2 p(x, z);
+  Uncarved here = uncarved(p);
+  if (here.depth < 0.01f) return {here.height};
+  // The land's slope, and whether it curves up into a ridge or down into a valley, over a stretch
+  // short against its finest crests, and long enough to smooth over their sharp creases.
+  constexpr float kStep = 40.0f;
+  float east = uncarved(p + glm::vec2(kStep, 0.0f)).height, west = uncarved(p - glm::vec2(kStep, 0.0f)).height;
+  float north = uncarved(p + glm::vec2(0.0f, kStep)).height, south = uncarved(p - glm::vec2(0.0f, kStep)).height;
+  glm::vec2 slope(east - west, north - south);
+  slope /= 2.0f * kStep;
+  float curving = (east + west + north + south - 4.0f * here.height) / (kStep * kStep);
+  Carving carving = erode(p, slope, -curving * kRidgeOrValley, here.depth, ErosionShape{}, seed_ + kGullies);
+  return {here.height + carving.height, carving.ridge};
+}
+
+Terrain::Uncarved Terrain::uncarved(glm::vec2 p) const {
   // The land is bent a little first, so nothing in it runs straight.
   glm::vec2 bend(layered(p / 4000.0f, 3, seed_ + kWarp), layered(p / 4000.0f + 17.3f, 3, seed_ + kWarp));
   p += bend * 500.0f;
@@ -114,14 +142,18 @@ float Terrain::height(float x, float z) const {
   // Each range is a broad, worn massif with sharp crests on it, the crests tallest where the
   // massif is.
   float massif = std::max(eroded(p / 6000.0f, 8, seed_ + kMountains) * 0.5f + 0.5f, 0.0f);
-  float crests = ridged(p / 2500.0f, 7, seed_ + kCrests);
+  float weight = 0.0f;
+  float crests = ridged(p / 2500.0f, kCrestOctaves, seed_ + kCrests, &weight);
   float mountains = range * (std::pow(massif, 1.5f) * 2400.0f + crests * massif * 1400.0f);
   float hills = layered(p / 1800.0f, 6, seed_ + kHills) * 70.0f;
-  return 150.0f + hills + mountains;
+  // Gullies as deep as the first of the crests they replace would stand.
+  float depth = range * massif * 1400.0f * weight * std::ldexp(0.5f, -kCrestOctaves) * kGullyDepth;
+  return {150.0f + hills + mountains, depth};
 }
 
-glm::vec3 Terrain::color(float x, float z, float height, float up) const {
+glm::vec3 Terrain::color(float x, float z, Point point, float up) const {
   glm::vec2 p(x, z);
+  float height = point.height;
   constexpr glm::vec3 kMeadow(0.085f, 0.125f, 0.04f);
   constexpr glm::vec3 kForest(0.035f, 0.06f, 0.025f);
   constexpr glm::vec3 kAlpine(0.12f, 0.11f, 0.06f);
@@ -133,12 +165,22 @@ glm::vec3 Terrain::color(float x, float z, float height, float up) const {
   // Above the trees, short brownish alpine grass.
   float treeline = 1500.0f + layered(p / 2000.0f, 3, seed_ + kSnowline) * 150.0f;
   color = glm::mix(color, kAlpine, smoothstep(treeline - 100.0f, treeline + 100.0f, height));
-  // Bare rock where it's too steep for soil, and more of it high up.
-  float steep = 1.0f - smoothstep(0.7f, 0.85f, up - smoothstep(2000.0f, 2800.0f, height) * 0.2f);
+  // Gullies gather water, soil and loose stone; the spurs between them dry out and lose theirs.
+  float gully = std::clamp(-point.ridge, 0.0f, 1.0f) * kGullyColor;
+  float spur = std::clamp(point.ridge, 0.0f, 1.0f) * kGullyColor;
+  // Bare rock where it's too steep for soil, and more of it high up: soil holds on steeper ground
+  // in gullies, and gives way sooner on spurs.
+  float holds = gully * 0.15f - spur * 0.12f;
+  float steep = 1.0f - smoothstep(0.7f - holds, 0.85f - holds, up - smoothstep(2000.0f, 2800.0f, height) * 0.2f);
   color = glm::mix(color, kRock, steep);
-  // Snow above the snowline, where the ground is level enough to hold it.
-  float snowline = treeline + 450.0f;
-  float snow = smoothstep(snowline - 60.0f, snowline + 60.0f, height) * smoothstep(0.6f, 0.75f, up);
+  // Gullies darker, damp and strewn with stone; spurs paler, dry and weathered.
+  color *= std::max(1.0f - 0.3f * gully, 0.15f);
+  color = glm::mix(color, color * 1.35f, spur);
+  // Snow above the snowline, where the ground is level enough to hold it, and lower and steeper
+  // in gullies, where it drifts in and lies longest.
+  float snowline = treeline + 450.0f - gully * 200.0f;
+  float settles = gully * 0.2f;
+  float snow = smoothstep(snowline - 60.0f, snowline + 60.0f, height) * smoothstep(0.6f - settles, 0.75f - settles, up);
   return glm::mix(color, kSnow, snow);
 }
 
@@ -192,19 +234,20 @@ std::size_t TileKeyHash::operator()(const TileKey& key) const {
 }
 
 std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
-  // Heights with a ring of points beyond the tile, so normals at its edges come out as its
+  // The land with a ring of points beyond the tile, so normals at its edges come out as its
   // neighbors' do.
   constexpr int kRing = kPoints + 2;
   float size = key.size();
   float cell = size / static_cast<float>(kCells);
   glm::vec2 corner = key.corner();
-  std::array<float, kRing * kRing> heights;
+  std::array<Terrain::Point, kRing * kRing> points;
   for (int j = 0; j < kRing; ++j) {
     for (int i = 0; i < kRing; ++i) {
-      heights[j * kRing + i] = terrain.height(corner.x + static_cast<float>(i - 1) * cell, corner.y + static_cast<float>(j - 1) * cell);
+      points[j * kRing + i] = terrain.at(corner.x + static_cast<float>(i - 1) * cell, corner.y + static_cast<float>(j - 1) * cell);
     }
   }
-  auto at = [&](int i, int j) { return heights[(j + 1) * kRing + (i + 1)]; };
+  auto point = [&](int i, int j) { return points[(j + 1) * kRing + (i + 1)]; };
+  auto at = [&](int i, int j) { return point(i, j).height; };
 
   auto tile = std::make_shared<Tile>();
   tile->key = key;
@@ -221,7 +264,7 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
       glm::vec3 normal = glm::normalize(glm::vec3(at(i - 1, j) - at(i + 1, j), 2.0f * cell, at(i, j - 1) - at(i, j + 1)));
       glm::vec2 local(static_cast<float>(i) * cell, static_cast<float>(j) * cell);
       mesh->vertices.push_back({{local.x, h, local.y}, normal, corner + local});
-      glm::vec3 color = glm::clamp(terrain.color(corner.x + local.x, corner.y + local.y, h, normal.y) / kBrightest, 0.0f, 1.0f);
+      glm::vec3 color = glm::clamp(terrain.color(corner.x + local.x, corner.y + local.y, point(i, j), normal.y) / kBrightest, 0.0f, 1.0f);
       mesh->colors.push_back(glm::u8vec4(glm::u8vec3(color * 255.0f + 0.5f), 255));
     }
   }
