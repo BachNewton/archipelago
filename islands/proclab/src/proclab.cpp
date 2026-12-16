@@ -10,12 +10,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <filesystem>
 #include <format>
-#include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -34,12 +32,11 @@ body { width: 100%; height: 100%; font-size: 13dp; pointer-events: none; }
 #world { font-size: 22dp; font-weight: bold; }
 #time, #height { color: #c8d2dc; }
 #state { color: #a9b6c4; margin-top: 4dp; }
-#note { color: #ffe29a; margin-top: 4dp; }
 #hint { position: absolute; left: 0; right: 0; bottom: 18dp; text-align: center; color: #8893a0; }
 </style>
 </head>
 <body>
-<div id="panel"><div id="title">Procedural Generation Lab</div><div id="world"></div><div id="time"></div><div id="height"></div><div id="state"></div><div id="note"></div></div>
+<div id="panel"><div id="title">Procedural Generation Lab</div><div id="world"></div><div id="time"></div><div id="height"></div><div id="state"></div></div>
 <div id="hint"></div>
 </body>
 </rml>
@@ -61,7 +58,7 @@ class ProcLab final : public Island {
     camera_.start(context, {});
     clock_.start(context, kPlace);
     Tuning& tuning = context.tuning();
-    tuning.bind("world.seed", seed_);
+    tuning.bind("world.seed", fileSeed_);
     tuning.bind("land.detail", detail_);
     tuning.bind("land.tint_tiles", tintTiles_);
     tuning.bind("scrub.hours_per_second", scrubSpeed_);
@@ -85,7 +82,6 @@ class ProcLab final : public Island {
     tuning.bind("land.show_skirts", seams_.showSkirts);
     debug.slider("Field of view", fieldOfView_, 5.0f, 90.0f, 1.0f);
     tuning.bind("camera.field_of_view", fieldOfView_);
-    debug.button("Report this view", [this] { reportWanted_ = true; });
     tuning.bind("start.set", startSet_);
     tuning.bind("start.x", start_.x);
     tuning.bind("start.y", start_.y);
@@ -104,9 +100,10 @@ class ProcLab final : public Island {
     // The first world, from the seed the tuning gives, with the camera looking over it at its
     // highest mountain near the middle.
     if (!land_) {
-      land_ = std::make_unique<Landscape>(static_cast<std::uint32_t>(seed_));
+      seenFileSeed_ = fileSeed_;
+      land_ = std::make_unique<Landscape>(static_cast<std::uint32_t>(fileSeed_));
       if (startSet_) {
-        // A view reported earlier: the camera where it was, facing as it did.
+        // A view given in the tuning: the camera there, facing as it says.
         origin_ = glm::dvec2(start_.x, start_.z);
         camera_.setPosition({0.0f, start_.y, 0.0f});
         float yaw = glm::radians(startYaw_), pitch = glm::radians(startPitch_);
@@ -114,19 +111,32 @@ class ProcLab final : public Island {
       } else {
         overlook();
       }
+      // The nine largest tiles before the first frame, a few milliseconds' work, so the land is
+      // never missing; every finer tile comes as it's made.
+      glm::vec3 at = camera_.position();
+      land_->update(world(at), detail_);
+      while (!land_->covered()) {
+        land_->waitForWork();
+        land_->update(world(at), detail_);
+      }
     }
 
+    // A new world from a random seed, or from a seed typed into the tuning file: only when the
+    // file's seed itself changes, since saving the file for any other value applies them all again.
     if (input.pressed(newWorld_)) wantsNewWorld_ = true;
     if (input.pressed(freeze_)) freezeTiles_ = !freezeTiles_;
-    if (!next_) {
-      // A new world from a random seed, or from one typed into the tuning file.
-      auto seed = static_cast<std::uint32_t>(seed_);
-      if (wantsNewWorld_) {
-        wantsNewWorld_ = false;
-        std::random_device random;
-        seed = random() % 1000000u;
-      }
-      if (seed != land_->terrain().seed()) next_ = std::make_unique<Landscape>(seed);
+    if (wantsNewWorld_) {
+      wantsNewWorld_ = false;
+      std::random_device random;
+      wantedSeed_ = random() % 1000000u;
+    }
+    if (fileSeed_ != seenFileSeed_) {
+      seenFileSeed_ = fileSeed_;
+      wantedSeed_ = static_cast<std::uint32_t>(fileSeed_);
+    }
+    if (!next_ && wantedSeed_) {
+      if (*wantedSeed_ != land_->terrain().seed()) next_ = std::make_unique<Landscape>(*wantedSeed_);
+      wantedSeed_.reset();
     }
 
     if (input.pressed(pause_)) clock_.setRunning(!clock_.running());
@@ -164,7 +174,6 @@ class ProcLab final : public Island {
       bring(*next_);
       if (next_->settled()) {
         land_ = std::move(next_);
-        seed_ = static_cast<float>(land_->terrain().seed());
       }
     }
     // Frozen, the tiles stay as they are wherever the camera goes, to tell what changes as tiles
@@ -180,13 +189,6 @@ class ProcLab final : public Island {
     panel_->setText("time", std::format("{:02}:{:02}, {}", whole, minutes, clock_.running() ? "clock running" : "clock stopped"));
     panel_->setText("height", std::format("{:.0f} m above the sea, {:.0f} m above the ground", at.y, at.y - ground(at)));
     panel_->setText("state", next_ ? "Making a new world..." : "");
-    if (reportWanted_) {
-      reportWanted_ = false;
-      panel_->setText("note", report(context, at));
-      noteSeconds_ = kNoteSeconds;
-    }
-    noteSeconds_ -= seconds;
-    if (noteSeconds_ < 0.0f) panel_->setText("note", "");
     panel_->setText("hint", input.lastDevice() == Device::Controller ? kControllerHint : kKeyboardHint);
   }
 
@@ -194,6 +196,7 @@ class ProcLab final : public Island {
   bool antiAliasing() const override { return false; }
 
   void draw(IslandContext& context, render::Scene& scene) override {
+    if (!land_) return;  // quit before the first world was made
     camera_.place(scene.camera);
     // Narrowed to look closely at something far off: the land stays as detailed as at the usual
     // width, since its detail goes by distance, so a narrow view shows it as it's drawn.
@@ -267,34 +270,6 @@ class ProcLab final : public Island {
     camera_.face(summit - eye);
   }
 
-  // Writes down this view, everything needed to see it again, to a file in the system's temporary
-  // folder, so a moment seen in play can be opened headless as it was: the world, where the camera
-  // is and which way it faces, the time of day, the detail, and the window's size. Returns a line
-  // saying where it went.
-  std::string report(IslandContext& context, glm::vec3 near) const {
-    glm::dvec2 at = origin_ + glm::dvec2(near.x, near.z);
-    glm::vec3 facing = camera_.facing();
-    float yaw = glm::degrees(std::atan2(facing.x, facing.z));
-    float pitch = glm::degrees(std::asin(std::clamp(facing.y, -1.0f, 1.0f)));
-    glm::vec2 window = context.windowSize();
-    std::string tune = std::format(
-        "--tune world.seed={} --tune land.detail={} --tune clock.start_hour={:.3f} --tune camera.field_of_view={} "
-        "--tune land.stitch_edges={} --tune land.show_skirts={} --tune start.set=true --tune start.x={:.1f} "
-        "--tune start.y={:.1f} --tune start.z={:.1f} --tune start.yaw={:.2f} --tune start.pitch={:.2f}",
-        land_->terrain().seed(), detail_, clock_.hour(), fieldOfView_, seams_.stitch, seams_.showSkirts, at.x, near.y, at.y,
-        yaw, pitch);
-    std::string entry = std::format(
-        "{:%Y-%m-%d %H:%M:%S}\n  world {}, {:.0f} m above the sea, {:.1f} km from the middle, facing {:.1f}° round and "
-        "{:.1f}° up, {}° of view, at {:.2f} o'clock, detail {}, tiles {}{}, window {:.0f}x{:.0f}\n  {}\n\n",
-        std::chrono::floor<std::chrono::seconds>(std::chrono::current_zone()->to_local(std::chrono::system_clock::now())),
-        land_->terrain().seed(), near.y,
-        glm::length(at) / 1000.0, yaw, pitch, fieldOfView_, clock_.hour(), detail_, freezeTiles_ ? "frozen" : "live",
-        tintTiles_ ? ", tinted" : "", window.x, window.y, tune);
-    std::filesystem::path file = std::filesystem::temp_directory_path() / "proclab-views.txt";
-    std::ofstream(file, std::ios::app) << entry;
-    return "View reported to " + file.string();
-  }
-
   static constexpr float kClearance = 2.0f;  // meters the camera keeps above the ground
   static constexpr float kRecenter = 1000.0f;  // meters the camera goes from the drawing point before it moves
 
@@ -306,23 +281,22 @@ class ProcLab final : public Island {
   std::shared_ptr<const render::Material> matte_ = std::make_shared<render::Material>(render::Material{.roughness = 0.95f});
   ui::Document* panel_ = nullptr;
   bool wantsNewWorld_ = false;
+  float seenFileSeed_ = 0.0f;  // the file's seed when last looked at, to tell when it changes
+  std::optional<std::uint32_t> wantedSeed_;  // a world asked for and not yet being made
   bool tintTiles_ = false;
   bool freezeTiles_ = false;
   Tile::Seams seams_;
   ButtonAction newWorld_{}, freeze_{}, back_{}, forward_{}, pause_{}, quit_{};
 
   // Tuning: defaults, until tuning.toml says otherwise.
-  float seed_ = 1.0f;
+  float fileSeed_ = 1.0f;  // the seed the tuning file gives
   float detail_ = 4.0f;
   float scrubSpeed_ = 2.0f;
   float fieldOfView_ = 50.0f;  // degrees the view spans from top to bottom
-  // A view to open on instead of the overlook, as "Report this view" writes it.
+  // A view to open on instead of the overlook, such as one a headless run is to show.
   bool startSet_ = false;
   glm::vec3 start_{0.0f};  // x and z in the world, y the height
   float startYaw_ = 0.0f, startPitch_ = 0.0f;  // degrees, yaw 0 facing along +z
-  bool reportWanted_ = false;
-  float noteSeconds_ = 0.0f;
-  static constexpr float kNoteSeconds = 6.0f;
 };
 
 }  // namespace

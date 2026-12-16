@@ -31,8 +31,8 @@ day_minutes = 20.0      # real minutes a whole day takes
 hours_per_second = 2.0  # how fast holding a scrub key runs the clock
 
 [start]
-# A view to open on, as the debug menu's "Report this view" writes it; off, the camera opens
-# looking at the highest mountain near the middle.
+# A view to open on, such as one a headless run is to show; off, the camera opens looking at the
+# highest mountain near the middle.
 set = false
 x = 0.0                   # meters along x in the world
 y = 0.0                   # meters above the sea

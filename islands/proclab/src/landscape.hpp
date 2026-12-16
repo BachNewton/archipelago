@@ -33,6 +33,8 @@ class Landscape {
   bool settled();
   // Waits until a tile asked for is made, or nothing is being made.
   void waitForWork();
+  // Whether the largest tiles are all made, so the land shows everywhere, if not finely yet.
+  bool covered() const { return covered_; }
 
   // A tile shown, and its mesh stitched to the coarser tiles beside it.
   struct Shown {
@@ -47,7 +49,6 @@ class Landscape {
     stitch();
   }
   const Terrain& terrain() const { return terrain_; }
-  std::size_t held() const { return tiles_.size(); }
 
  private:
   // The largest tiles' level: 524 km across, so the nine around the camera reach far past where
@@ -81,6 +82,7 @@ class Landscape {
   Tile::Seams seams_;
   std::vector<Ask> asks_;
   std::uint64_t frame_ = 0;
+  bool covered_ = false;
 
   // Shared with the workers.
   std::mutex mutex_;

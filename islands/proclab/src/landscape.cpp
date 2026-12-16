@@ -39,9 +39,11 @@ void Landscape::update(glm::vec3 camera, float detail) {
   ++frame_;
   {
     std::lock_guard lock(mutex_);
+    // A tile made twice (asked for again while it was being handed over) keeps the first, and
+    // with it the stitched mesh already made for it.
     for (auto& tile : made_) {
       TileKey key = tile->key;
-      tiles_[key] = {std::move(tile), frame_};
+      tiles_.try_emplace(key, Held{std::move(tile), frame_});
     }
     made_.clear();
   }
@@ -50,6 +52,7 @@ void Landscape::update(glm::vec3 camera, float detail) {
   // calls for and its finer tiles are made.
   shown_.clear();
   asks_.clear();
+  covered_ = true;
   float top = TileKey{kTopLevel}.size();
   int cx = static_cast<int>(std::floor(camera.x / top)), cz = static_cast<int>(std::floor(camera.z / top));
   for (int z = cz - 1; z <= cz + 1; ++z) {
@@ -58,6 +61,7 @@ void Landscape::update(glm::vec3 camera, float detail) {
       auto found = tiles_.find(key);
       if (found == tiles_.end()) {
         asks_.push_back({key, 0.0f});
+        covered_ = false;
       } else {
         visit(found->second, camera, detail);
       }
@@ -76,9 +80,13 @@ void Landscape::update(glm::vec3 camera, float detail) {
   std::ranges::sort(asks_, std::greater{}, &Ask::closeness);
   {
     std::lock_guard lock(mutex_);
+    // Not what's being made, nor what's been made since the hand-over at the top: a worker can
+    // finish a tile while this update runs without the lock.
+    std::unordered_set<TileKey, TileKeyHash> arrived;
+    for (const auto& tile : made_) arrived.insert(tile->key);
     queue_.clear();
     for (const Ask& ask : asks_) {
-      if (!making_.contains(ask.key)) queue_.push_back(ask.key);
+      if (!making_.contains(ask.key) && !arrived.contains(ask.key)) queue_.push_back(ask.key);
     }
   }
   wanted_.notify_all();

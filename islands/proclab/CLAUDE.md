@@ -10,7 +10,8 @@ adding to how the world is generated, learning about the process along the way (
   alone, so any piece can be made at any distance and any level of detail without making its
   neighbours. The same seed always makes the same world.
 - The frame never waits for the world: land is generated in the background, and a piece that
-  isn't ready yet shows a coarser one, never a hole or a hitch.
+  isn't ready yet shows a coarser one, never a hole or a hitch. Only the first frame waits, for
+  the nine largest tiles, a few milliseconds' work, so the land is there from the start.
 - The land is natural and Earth-like, judged against real places and photos: not blocks, and not
   alien. It's a surface, a height over each point, made to be looked at: no digging, caves or
   overhangs. The world is endless and flat, not a planet.
@@ -22,14 +23,14 @@ adding to how the world is generated, learning about the process along the way (
   256 m across (8 m cells) up to 524 km (16 km cells), the nine largest always under it. A tile
   splits into four while the camera is within `land.detail` of its widths, once all four are made;
   until then it shows itself. Where a tile meets a coarser one, its edge is stitched onto the
-  coarser tile's, taking its height, facing and color, so the two meet with no step; a step showed
-  the skirt between them as slivers along ridges, white on snowy peaks. Shallow skirts still hang
-  from every edge for the hairline cracks the GPU's rounding leaves. Only the tiles in view are
-  drawn, nearest first.
+  coarser tile's, taking its height, facing and color, so the two meet with no step or line.
+  Shallow skirts hang from every edge for the hairline cracks the GPU's rounding leaves. Only the
+  tiles in view are drawn, nearest first.
 - Everything is drawn from a point that follows the camera, moving whenever the camera gets a
-  kilometer from it, so the world is as precise anywhere as at its middle. Fast flight high up
-  covers hundreds of kilometers, and drawn from the world's middle, the view jittered far out:
-  20 pixels a frame at 300 km, the sun showing it most. Tiles keep their true places in the world.
+  kilometer from it, so drawing is as precise anywhere as at its middle: fast flight high up covers
+  hundreds of kilometers. Tiles keep their true places in the world. The land's formula and the
+  tiles' places are worked out in single precision, a few centimeters' rounding at 500 km and a
+  couple of meters at 16,000 km, far finer than the finest cells until well past that.
 - Level of detail is the lever for speed: `land.detail`, the "Land detail" slider in the debug
   menu, with each setting's cost counted. Triangles grow with its square: at the ultrawide's size,
   the opening view draws 0.45 million at 2, 1.4 million at 4 and 4.4 million at 8. A frame rate
@@ -37,14 +38,14 @@ adding to how the world is generated, learning about the process along the way (
   (`land.tint_tiles`) colors each tile by its size, to see where the detail changes.
 - It opens on the same world every time, so versions can be compared; a key, or a controller
   button, makes a new random world. `world.seed` in the tuning picks one, so `--tune world.seed=N`
-  shows any world headless.
+  shows any world headless; a world shown changes with the file's seed only when that value
+  changes, since saving the file applies all its values again. `start.*` opens on a given view
+  instead of the overlook, for a headless run to show a chosen spot.
 - Debug tools for chasing what the owner sees in play: "Freeze tiles" (F) holds the tiles as they
   are while the camera moves, to tell changes from tiles changing apart from the view moving;
-  "Stitch tile edges" off puts back unstitched edges with skirts a cell and a half deep, and "Show
-  skirts" paints them magenta, so whether a flicker comes from the seams can be seen in play;
-  "Field of view" narrows the view to look closely at something far off; and "Report this view"
-  appends the moment, with a ready line of `--tune` values that opens on it (`start.*`), to
-  `proclab-views.txt` in the system's temporary folder, so a headless run can show it exactly.
+  "Stitch tile edges" off draws unstitched edges with skirts a cell and a half deep, and "Show
+  skirts" paints them magenta, so whether something comes from the seams can be seen in play; and
+  "Field of view" narrows the view to look closely at something far off.
 - `scripts/` holds input scripts for headless views: `new-world.txt` asks for a new world,
   `climb.txt` rises to about 9 km and looks down, `high.txt` rises as far and looks level, and
   `flight.txt` flies over the opening view's mountains, for recording.

@@ -41,7 +41,11 @@ void LookCamera::update(IslandContext& context) {
 
 void LookCamera::place(render::Camera& camera, glm::vec3 eye) const {
   camera.position = eye;
-  camera.target = eye + facing();
+  // The point it looks at is far along its facing: the renderer finds the direction from the eye
+  // to it, and a point a meter off would be rounded to the eye's own precision, a thousandth of a
+  // meter at 10 km up, stepping the view a pixel or more when narrowed.
+  constexpr float kTargetDistance = 1.0e6f;
+  camera.target = eye + facing() * kTargetDistance;
 }
 
 glm::vec3 LookCamera::facing() const {
@@ -52,7 +56,8 @@ glm::vec3 LookCamera::facing() const {
 void LookCamera::face(glm::vec3 direction) {
   glm::vec3 toward = glm::normalize(direction);
   settings_.yaw = std::atan2(toward.x, toward.z);
-  settings_.pitch = std::clamp(std::asin(toward.y), settings_.minPitch, settings_.maxPitch);
+  // Normalizing can leave y a hair past 1 for a direction straight up or down.
+  settings_.pitch = std::clamp(std::asin(std::clamp(toward.y, -1.0f, 1.0f)), settings_.minPitch, settings_.maxPitch);
 }
 
 }  // namespace archipelago::kits

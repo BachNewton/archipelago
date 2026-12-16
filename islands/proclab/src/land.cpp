@@ -109,7 +109,7 @@ float Terrain::height(float x, float z) const {
   // The land is bent a little first, so nothing in it runs straight.
   glm::vec2 bend(layered(p / 4000.0f, 3, seed_ + kWarp), layered(p / 4000.0f + 17.3f, 3, seed_ + kWarp));
   p += bend * 500.0f;
-  // Where the mountains stand: ranges a few kilometers across, with lowland between.
+  // Where the mountains stand: ranges ten to twenty kilometers across, with lowland between.
   float range = smoothstep(-0.2f, 0.5f, layered(p / 14000.0f, 3, seed_ + kRange));
   // Each range is a broad, worn massif with sharp crests on it, the crests tallest where the
   // massif is.
@@ -235,7 +235,7 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
   }
 
   // A skirt hangs from every edge, so no hairline crack shows where tiles meet: their edges are
-  // stitched to meet exactly (stitchedTo), but the GPU places two tiles' points by sums that can
+  // stitched to meet exactly (drawn), but the GPU places two tiles' points by sums that can
   // round apart. Its sides face both ways, since a crack can be seen from either.
   const std::array<std::uint32_t, 4 * kCells>& rim = rimOf();
   auto first = static_cast<std::uint32_t>(mesh->vertices.size());
