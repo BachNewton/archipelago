@@ -42,4 +42,25 @@ class Process {
   int exitCode_ = 0;
 };
 
+// A program this one feeds through its standard input, as the video writer feeds ffmpeg frames.
+// What it prints goes where this program's own output goes. On Windows it gets no window of its
+// own.
+class Feed {
+ public:
+  // Throws if the program can't start.
+  explicit Feed(const std::vector<std::string>& arguments);
+  ~Feed();
+  Feed(const Feed&) = delete;
+  Feed& operator=(const Feed&) = delete;
+
+  // Whether all of it was taken.
+  bool write(const void* data, std::size_t size);
+  // Ends its input and waits for it to finish. Returns its exit code.
+  int finish();
+
+ private:
+  void* process_ = nullptr;
+  void* input_ = nullptr;
+};
+
 }  // namespace archipelago

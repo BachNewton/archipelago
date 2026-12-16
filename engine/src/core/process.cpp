@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 #if defined(_WIN32)
@@ -157,6 +158,69 @@ bool Process::finished() {
   return finished_;
 }
 
+Feed::Feed(const std::vector<std::string>& arguments) {
+  SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+  HANDLE readEnd = nullptr, writeEnd = nullptr;
+  if (!CreatePipe(&readEnd, &writeEnd, &inherit, 0)) throw std::runtime_error("Couldn't start " + arguments.front() + ": no pipe");
+  SetHandleInformation(writeEnd, HANDLE_FLAG_INHERIT, 0);
+  // Its output goes where this program's does: the same handles, made inheritable.
+  auto shared = [](DWORD which) {
+    HANDLE handle = GetStdHandle(which), copy = nullptr;
+    if (handle && handle != INVALID_HANDLE_VALUE) DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS);
+    return copy;
+  };
+  STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = readEnd;
+  startup.hStdOutput = shared(STD_OUTPUT_HANDLE);
+  startup.hStdError = shared(STD_ERROR_HANDLE);
+  PROCESS_INFORMATION started{};
+  std::wstring line = commandLine(arguments);
+  BOOL ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &started);
+  DWORD error = GetLastError();
+  CloseHandle(readEnd);
+  if (startup.hStdOutput) CloseHandle(startup.hStdOutput);
+  if (startup.hStdError) CloseHandle(startup.hStdError);
+  if (!ok) {
+    CloseHandle(writeEnd);
+    throw std::runtime_error("Couldn't start " + arguments.front() + ": error " + std::to_string(error));
+  }
+  CloseHandle(started.hThread);
+  process_ = started.hProcess;
+  input_ = writeEnd;
+}
+
+Feed::~Feed() {
+  if (input_) CloseHandle(static_cast<HANDLE>(input_));
+  if (process_) {
+    WaitForSingleObject(static_cast<HANDLE>(process_), INFINITE);
+    CloseHandle(static_cast<HANDLE>(process_));
+  }
+}
+
+bool Feed::write(const void* data, std::size_t size) {
+  const char* bytes = static_cast<const char*>(data);
+  while (size > 0) {
+    DWORD written = 0;
+    DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(size, 1u << 30));
+    if (!WriteFile(static_cast<HANDLE>(input_), bytes, chunk, &written, nullptr) || written == 0) return false;
+    bytes += written;
+    size -= written;
+  }
+  return true;
+}
+
+int Feed::finish() {
+  CloseHandle(static_cast<HANDLE>(input_));
+  input_ = nullptr;
+  WaitForSingleObject(static_cast<HANDLE>(process_), INFINITE);
+  DWORD code = 0;
+  GetExitCodeProcess(static_cast<HANDLE>(process_), &code);
+  CloseHandle(static_cast<HANDLE>(process_));
+  process_ = nullptr;
+  return static_cast<int>(code);
+}
+
 #else
 int runCommand(const std::vector<std::string>& arguments, std::string& output) {
   std::vector<const char*> args = argv(arguments);
@@ -202,6 +266,41 @@ bool Process::finished() {
   return finished_;
 }
 
+
+Feed::Feed(const std::vector<std::string>& arguments) {
+  std::vector<const char*> args = argv(arguments);
+  SDL_PropertiesID properties = SDL_CreateProperties();
+  SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args.data());
+  SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+  SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_INHERITED);
+  SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_INHERITED);
+  process_ = SDL_CreateProcessWithProperties(properties);
+  SDL_DestroyProperties(properties);
+  if (!process_) throw std::runtime_error("Couldn't start " + arguments.front() + ": " + SDL_GetError());
+  input_ = SDL_GetProcessInput(static_cast<SDL_Process*>(process_));
+}
+
+Feed::~Feed() {
+  if (process_) {
+    if (input_) SDL_CloseIO(static_cast<SDL_IOStream*>(input_));
+    SDL_WaitProcess(static_cast<SDL_Process*>(process_), true, nullptr);
+    SDL_DestroyProcess(static_cast<SDL_Process*>(process_));
+  }
+}
+
+bool Feed::write(const void* data, std::size_t size) {
+  return SDL_WriteIO(static_cast<SDL_IOStream*>(input_), data, size) == size;
+}
+
+int Feed::finish() {
+  SDL_CloseIO(static_cast<SDL_IOStream*>(input_));
+  input_ = nullptr;
+  int exitCode = -1;
+  SDL_WaitProcess(static_cast<SDL_Process*>(process_), true, &exitCode);
+  SDL_DestroyProcess(static_cast<SDL_Process*>(process_));
+  process_ = nullptr;
+  return exitCode;
+}
 #endif
 
 }  // namespace archipelago
