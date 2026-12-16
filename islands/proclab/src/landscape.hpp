@@ -41,7 +41,7 @@ class Workers {
 };
 
 // The land around the camera, as tiles whose size grows with their distance from it: a quadtree,
-// whose largest tiles cover hundreds of kilometers and whose smallest are a few hundred meters
+// whose largest tiles cover hundreds of kilometers and whose smallest are a few tens of meters
 // across. Tiles are made by the workers; where finer ones aren't made yet, or their meshes aren't
 // on the GPU yet, the coarser tile over them shows instead, so the land never has a hole and the
 // frame never waits for it.
@@ -56,8 +56,9 @@ class Landscape {
   // Chooses the tiles to show for a camera here, and asks for the finer ones it lacks. A tile splits
   // into four finer ones while the camera is within `detail` of its widths from it, once all four
   // are made and their meshes are on the GPU: the more detail, the finer the land at every
-  // distance, and the more tiles it takes.
-  void update(glm::vec3 camera, float detail, IslandContext& context);
+  // distance, and the more tiles it takes. No tile splits below level `finest`, whose cells are
+  // 2^finest meters across: how fine the land nearest the camera is.
+  void update(glm::vec3 camera, float detail, int finest, IslandContext& context);
   // Whether every tile the last update asked for is made and in use, so the land shows all the
   // detail it will at this spot.
   bool settled();
@@ -88,7 +89,7 @@ class Landscape {
  private:
   // The largest tiles' level: 524 km across, so the nine around the camera reach far past where
   // the air hides the land from any height.
-  static constexpr int kTopLevel = 11;
+  static constexpr int kTopLevel = 14;
   // Frames a tile is kept after it was last needed, so flying back and forth doesn't remake it.
   static constexpr std::uint64_t kKeepFrames = 300;
 
@@ -122,6 +123,7 @@ class Landscape {
   Tile::Seams seams_;
   std::vector<Ask> asks_;
   std::uint64_t frame_ = 0;
+  int finest_ = 0;  // the level no tile splits below, as the last update was asked
   bool covered_ = false;
   float wanting_ = std::numeric_limits<float>::infinity();
   bool drawable_ = false;

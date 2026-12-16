@@ -7,6 +7,10 @@ seed = 1                  # the world it opens on: the same seed always makes th
 # How finely the land is made at every distance: a tile splits into four finer ones while the
 # camera is within this many of its widths. More detail costs more triangles and more tiles to make.
 detail = 4.0
+# How close together the points of the land nearest the camera are: 0 for 1 m, 1 for 2 m, 2 for
+# 4 m, 3 for 8 m, 4 for 16 m. Finer brings out the land's small shapes, for a few more tiles near
+# the camera.
+finest = 1
 tint_tiles = false        # each tile tinted by its size, to see where the detail changes
 stitch_edges = true       # tiles' edges laid onto coarser tiles beside them; off, they follow the land, deep skirts covering the steps
 show_skirts = false       # skirts painted magenta, to see where they show

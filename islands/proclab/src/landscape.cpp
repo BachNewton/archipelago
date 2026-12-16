@@ -72,8 +72,9 @@ Landscape::~Landscape() {
   workers_->finished_.wait(lock, [&] { return making_.empty(); });
 }
 
-void Landscape::update(glm::vec3 camera, float detail, IslandContext& context) {
+void Landscape::update(glm::vec3 camera, float detail, int finest, IslandContext& context) {
   ++frame_;
+  finest_ = finest;
   {
     std::lock_guard lock(workers_->mutex_);
     // A tile made twice (asked for again while it was being handed over) keeps the first, and
@@ -164,7 +165,7 @@ void Landscape::visit(Held& held, glm::vec3 camera, float detail, IslandContext&
   auto showFiner = [&] {
     for (Held* child : children) visit(*child, camera, detail, context);
   };
-  if (tile.key.level > 0 && distanceTo(camera, tile.key, tile.lowest, tile.highest) < detail * size) {
+  if (tile.key.level > finest_ && distanceTo(camera, tile.key, tile.lowest, tile.highest) < detail * size) {
     if (finer) {
       showFiner();
       return;
@@ -183,8 +184,8 @@ void Landscape::visit(Held& held, glm::vec3 camera, float detail, IslandContext&
       wanting_ = std::min(wanting_, closeness);
     }
   }
-  // Coming back after the camera moved off, it waits for its mesh, the finer tiles under it staying
-  // until then.
+  // Coming back after the camera moved off, or once tiles no longer split as finely, it waits for
+  // its mesh, the finer tiles under it staying until then.
   if (!wasShown && !context.ready(held.mesh())) {
     context.prepare(held.mesh());
     if (finer) {

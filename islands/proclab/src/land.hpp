@@ -46,7 +46,9 @@ struct TileKeyHash {
 // A square of the land, the same grid of cells at every level, so finer tiles are smaller ones.
 struct Tile {
   static constexpr int kCells = 32;           // cells along each side
-  static constexpr float kFinestCell = 8.0f;  // meters across a level-0 tile's cells
+  // Meters across a level-0 tile's cells, the finest the land can be made: how fine it's made is
+  // the Landscape's to choose.
+  static constexpr float kFinestCell = 1.0f;
   // The mesh's colors are shares of this, the brightest the land gets (snow's), so they keep their
   // darkest steps in 8 bits: the model's color gives it back.
   static constexpr float kBrightest = 0.8f;

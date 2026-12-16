@@ -64,6 +64,7 @@ class ProcLab final : public Island {
     Tuning& tuning = context.tuning();
     tuning.bind("world.seed", fileSeed_);
     tuning.bind("land.detail", detail_);
+    tuning.bind("land.finest", finest_);
     tuning.bind("land.tint_tiles", tintTiles_);
     tuning.bind("scrub.hours_per_second", scrubSpeed_);
 
@@ -78,6 +79,7 @@ class ProcLab final : public Island {
     debug.section("World");
     debug.button("New world", [this] { wantsNewWorld_ = true; });
     debug.slider("Land detail", detail_, 1.0f, 12.0f, 0.5f);
+    debug.choice("Finest land", finest_, {"1 m", "2 m", "4 m", "8 m", "16 m"});
     debug.toggle("Tint tiles by size", tintTiles_);
     debug.toggle("Freeze tiles", freezeTiles_);
     debug.toggle("Stitch tile edges", seams_.stitch);
@@ -119,10 +121,10 @@ class ProcLab final : public Island {
       // The nine largest tiles before the first frame, a few milliseconds' work, so the land is
       // never missing; every finer tile comes as it's made.
       glm::vec3 at = camera_.position();
-      land_->update(world(at), detail_, context);
+      land_->update(world(at), detail_, finest(), context);
       while (!land_->covered()) {
         land_->waitForWork();
-        land_->update(world(at), detail_, context);
+        land_->update(world(at), detail_, finest(), context);
       }
     }
 
@@ -171,10 +173,10 @@ class ProcLab final : public Island {
     // they show doesn't depend on the machine's speed.
     detail_ = std::clamp(detail_, 1.0f, 12.0f);
     auto bring = [&](Landscape& land) {
-      land.update(world(at), detail_, context);
+      land.update(world(at), detail_, finest(), context);
       while (!context.realTime() && !land.settled()) {
         land.waitForWork();
-        land.update(world(at), detail_, context);
+        land.update(world(at), detail_, finest(), context);
       }
     };
     if (next_) {
@@ -262,6 +264,9 @@ class ProcLab final : public Island {
     return (key.x + key.z) % 2 == 0 ? hue : hue * 0.6f;
   }
 
+  // The level no tile splits below, as the tuning or the menu chose it.
+  int finest() const { return std::clamp(static_cast<int>(finest_ + 0.5f), 0, 4); }
+
   // Sets the camera a few kilometers from the highest mountain within 10 km of the world's middle,
   // high over the land, facing it.
   void overlook() {
@@ -305,6 +310,7 @@ class ProcLab final : public Island {
   // Tuning: defaults, until tuning.toml says otherwise.
   float fileSeed_ = 1.0f;  // the seed the tuning file gives
   float detail_ = 4.0f;
+  float finest_ = 1.0f;  // the level no tile splits below, a choice's index: its cells are 2^finest_ meters across
   float scrubSpeed_ = 2.0f;
   float fieldOfView_ = 50.0f;  // degrees the view spans from top to bottom
   // A view to open on instead of the overlook, such as one a headless run is to show.
