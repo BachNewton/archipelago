@@ -27,7 +27,7 @@ adding to how the world is generated, learning about the process along the way (
   from any height. The atmosphere's haze sets how far that is: near the ground, land can't be
   picked out past about 160 km; from high up, where the air is thinner, past roughly 300 km.
 - The land is a quadtree of square tiles around the camera, each the same 32 by 32 cells, from
-  32 m across (1 m cells) up to 524 km (16 km cells), the nine largest always under it. A tile
+  8 m across (0.25 m cells) up to 524 km (16 km cells), the nine largest always under it. A tile
   splits into four while the camera is within `land.detail` of its widths, once all four are made,
   down to the finest size `land.finest` allows; until then it shows itself. Where a tile meets a
   coarser one, its edge is stitched onto the coarser tile's, taking its height, facing and color,
@@ -37,7 +37,7 @@ adding to how the world is generated, learning about the process along the way (
   kilometer from it, so drawing is as precise anywhere as at its middle: fast flight high up covers
   hundreds of kilometers. Tiles keep their true places in the world. The land's formula and the
   tiles' places are worked out in single precision, a few centimeters' rounding at 500 km and a
-  quarter of a meter at 4,000 km, finer than the finest cells out to thousands of kilometers.
+  quarter of a meter at 4,000 km, finer than even the finest cells out to about 1,000 km.
 - Every tile works out the land's every octave, however far apart its points: leaving out a far
   tile's octaves finer than its cells lowers and flattens distant peaks rather than averaging
   them, since the ridges and the mountains' steepening are worked out from the finer noise.
@@ -45,14 +45,15 @@ adding to how the world is generated, learning about the process along the way (
   menu, with each setting's cost counted. Triangles grow with its square: at the ultrawide's size,
   the opening view draws 0.45 million at 2, 1.4 million at 4 and 4.8 million at 8. A frame rate
   is a setting of the lever, chosen per GPU, rather than a target fixed ahead. How fine the land
-  nearest the camera gets is apart from it: `land.finest`, the "Finest land" choice, from 1 m
+  nearest the camera gets is apart from it: `land.finest`, the "Finest land" choice, from 0.25 m
   between points to 16 m, 2 m unless changed. Each halving adds a ring of tiles around the camera,
   each ring about as many triangles as any other level's, so its cost is small and only near the
-  ground: 16 m over a hill at 1720 by 1080, 1.38 million triangles at 8 m, 1.63 million at 2 m and 1.74 million at
-  1 m, while the opening view, high over the land, draws the same at every spacing finer than 4 m.
-  Points closer than 2 m show next to nothing more, since the land's formula has little smaller
-  than that. "Tint tiles by size" (`land.tint_tiles`) colors each tile by its size, to see where
-  the detail changes.
+  ground: 16 m over a hill at 1720 by 1080, 1.38 million triangles at 8 m, 1.63 million at 2 m and
+  1.92 million at 0.25 m, while the opening view, high over the land, draws the same at every
+  spacing finer than 4 m. Points closer than 2 m show next to nothing more, since the land's
+  formula has little smaller than that: from that hill, 0.25 m changes 713 of 1.86 million pixels
+  from what 2 m draws. "Tint tiles by size" (`land.tint_tiles`) colors each tile by its size, to
+  see where the detail changes.
 - It opens on the same world every time, so versions can be compared; a key, or a controller
   button, makes a new random world. `world.seed` in the tuning picks one, so `--tune world.seed=N`
   shows any world headless; a world shown changes with the file's seed only when that value

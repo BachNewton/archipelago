@@ -216,7 +216,7 @@ void Landscape::stitch() {
         auto found = showing.find(there);
         if (found == showing.end()) continue;
         coarser[static_cast<std::size_t>(side)] = found->second;
-        levels |= static_cast<std::uint32_t>(level - key.level) << (side * 4);
+        levels |= static_cast<std::uint32_t>(level - key.level) << (side * 8);
         break;
       }
     }

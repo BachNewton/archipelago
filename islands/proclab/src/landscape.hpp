@@ -57,7 +57,7 @@ class Landscape {
   // into four finer ones while the camera is within `detail` of its widths from it, once all four
   // are made and their meshes are on the GPU: the more detail, the finer the land at every
   // distance, and the more tiles it takes. No tile splits below level `finest`, whose cells are
-  // 2^finest meters across: how fine the land nearest the camera is.
+  // 2^finest times Tile::kFinestCell across: how fine the land nearest the camera is.
   void update(glm::vec3 camera, float detail, int finest, IslandContext& context);
   // Whether every tile the last update asked for is made and in use, so the land shows all the
   // detail it will at this spot.
@@ -89,7 +89,7 @@ class Landscape {
  private:
   // The largest tiles' level: 524 km across, so the nine around the camera reach far past where
   // the air hides the land from any height.
-  static constexpr int kTopLevel = 14;
+  static constexpr int kTopLevel = 16;
   // Frames a tile is kept after it was last needed, so flying back and forth doesn't remake it.
   static constexpr std::uint64_t kKeepFrames = 300;
 
@@ -103,7 +103,7 @@ class Landscape {
     // it itself.
     std::uint64_t inTree = 0, shownAt = 0;
     // Its mesh as drawn, stitched to the coarser tiles beside it, with how many levels coarser each
-    // side's is, four bits a side, and the seams it was made for: it changes only as those do, so
+    // side's is, eight bits a side, and the seams it was made for: it changes only as those do, so
     // it's kept until then.
     std::shared_ptr<const render::Mesh> drawn;
     std::uint32_t drawnLevels = 0;
