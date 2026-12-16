@@ -21,8 +21,11 @@ adding to how the world is generated, learning about the process along the way (
 - The land is a quadtree of square tiles around the camera, each the same 32 by 32 cells, from
   256 m across (8 m cells) up to 524 km (16 km cells), the nine largest always under it. A tile
   splits into four while the camera is within `land.detail` of its widths, once all four are made;
-  until then it shows itself. Skirts hang from every tile's edges, so where a finer tile meets a
-  coarser one no gap shows. Only the tiles in view are drawn, nearest first.
+  until then it shows itself. Where a tile meets a coarser one, its edge is stitched onto the
+  coarser tile's, taking its height, facing and color, so the two meet with no step; a step showed
+  the skirt between them as slivers along ridges, white on snowy peaks. Shallow skirts still hang
+  from every edge for the hairline cracks the GPU's rounding leaves. Only the tiles in view are
+  drawn, nearest first.
 - Everything is drawn from a point that follows the camera, moving whenever the camera gets a
   kilometer from it, so the world is as precise anywhere as at its middle. Fast flight high up
   covers hundreds of kilometers, and drawn from the world's middle, the view jittered far out:
@@ -35,6 +38,11 @@ adding to how the world is generated, learning about the process along the way (
 - It opens on the same world every time, so versions can be compared; a key, or a controller
   button, makes a new random world. `world.seed` in the tuning picks one, so `--tune world.seed=N`
   shows any world headless.
+- Debug tools for chasing what the owner sees in play: "Freeze tiles" (F) holds the tiles as they
+  are while the camera moves, to tell changes from tiles changing apart from the view moving;
+  "Field of view" narrows the view to look closely at something far off; and "Report this view"
+  appends the moment, with a ready line of `--tune` values that opens on it (`start.*`), to
+  `proclab-views.txt` in the system's temporary folder, so a headless run can show it exactly.
 - `scripts/` holds input scripts for headless views: `new-world.txt` asks for a new world,
   `climb.txt` rises to about 9 km and looks down, `high.txt` rises as far and looks level, and
   `flight.txt` flies over the opening view's mountains, for recording.

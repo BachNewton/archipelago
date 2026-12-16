@@ -16,6 +16,7 @@ stick_turn_speed = 2.0    # radians a second, from a stick at full tilt
 fly_speed = 10.0          # meters a second near the ground
 fly_speed_height = 0.8    # meters a second more for each meter above it
 fly_fast = 4.0            # times faster with Shift held
+field_of_view = 50.0      # degrees the view spans from top to bottom
 
 [clock]
 year = 2026
@@ -26,3 +27,13 @@ day_minutes = 20.0      # real minutes a whole day takes
 
 [scrub]
 hours_per_second = 2.0  # how fast holding a scrub key runs the clock
+
+[start]
+# A view to open on, as the debug menu's "Report this view" writes it; off, the camera opens
+# looking at the highest mountain near the middle.
+set = false
+x = 0.0                   # meters along x in the world
+y = 0.0                   # meters above the sea
+z = 0.0                   # meters along z in the world
+yaw = 0.0                 # degrees round from facing along +z
+pitch = 0.0               # degrees up

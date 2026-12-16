@@ -34,7 +34,12 @@ class Landscape {
   // Waits until a tile asked for is made, or nothing is being made.
   void waitForWork();
 
-  const std::vector<std::shared_ptr<const Tile>>& shown() const { return shown_; }
+  // A tile shown, and its mesh stitched to the coarser tiles beside it.
+  struct Shown {
+    std::shared_ptr<const Tile> tile;
+    std::shared_ptr<const render::Mesh> mesh;
+  };
+  const std::vector<Shown>& shown() const { return shown_; }
   const Terrain& terrain() const { return terrain_; }
   std::size_t held() const { return tiles_.size(); }
 
@@ -48,6 +53,10 @@ class Landscape {
   struct Held {
     std::shared_ptr<const Tile> tile;
     std::uint64_t used = 0;
+    // Its mesh stitched to the coarser tiles beside it, and how many levels coarser each side's
+    // is, four bits a side: it changes only as the tiles beside it change, so it's kept until then.
+    std::shared_ptr<const render::Mesh> stitched;
+    std::uint32_t stitchedLevels = 0;
   };
   struct Ask {
     TileKey key;
@@ -55,11 +64,12 @@ class Landscape {
   };
 
   void visit(Held& held, glm::vec3 camera, float detail);
+  void stitch();
   void work();
 
   Terrain terrain_;
   std::unordered_map<TileKey, Held, TileKeyHash> tiles_;
-  std::vector<std::shared_ptr<const Tile>> shown_;
+  std::vector<Shown> shown_;
   std::vector<Ask> asks_;
   std::uint64_t frame_ = 0;
 

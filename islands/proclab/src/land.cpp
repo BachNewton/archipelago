@@ -141,6 +141,42 @@ glm::vec3 Terrain::color(float x, float z, float height, float up) const {
   return glm::mix(color, kSnow, snow);
 }
 
+namespace {
+
+constexpr int kPoints = Tile::kCells + 1;
+
+// The tile's edge points going round: along z = 0, along x = far, back along z = far and back along
+// x = 0, each side's first point being the corner it starts from.
+const std::array<std::uint32_t, 4 * Tile::kCells>& rimOf() {
+  static const std::array<std::uint32_t, 4 * Tile::kCells> rim = [] {
+    constexpr int kCells = Tile::kCells;
+    std::array<std::uint32_t, 4 * kCells> points;
+    for (int n = 0; n < kCells; ++n) {
+      points[n] = static_cast<std::uint32_t>(n);
+      points[kCells + n] = static_cast<std::uint32_t>(n * kPoints + kCells);
+      points[2 * kCells + n] = static_cast<std::uint32_t>(kCells * kPoints + kCells - n);
+      points[3 * kCells + n] = static_cast<std::uint32_t>((kCells - n) * kPoints);
+    }
+    return points;
+  }();
+  return rim;
+}
+
+// Hangs the skirt, the points after the grid's, a short way below the edge points it hangs from:
+// a cell's depth is plenty for a crack, and never deep enough to show past a slope.
+void hang(render::Mesh& mesh, float cell) {
+  const auto& rim = rimOf();
+  std::size_t first = static_cast<std::size_t>(kPoints) * kPoints;
+  for (std::size_t n = 0; n < rim.size(); ++n) {
+    render::Mesh::Vertex hanging = mesh.vertices[rim[n]];
+    hanging.position.y -= cell * 0.25f;
+    mesh.vertices[first + n] = hanging;
+    mesh.colors[first + n] = mesh.colors[rim[n]];
+  }
+}
+
+}  // namespace
+
 float TileKey::size() const { return Tile::kFinestCell * static_cast<float>(Tile::kCells) * std::ldexp(1.0f, level); }
 
 std::size_t TileKeyHash::operator()(const TileKey& key) const {
@@ -151,7 +187,6 @@ std::size_t TileKeyHash::operator()(const TileKey& key) const {
 }
 
 std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
-  constexpr int kPoints = kCells + 1;
   // Heights with a ring of points beyond the tile, so normals at its edges come out as its
   // neighbors' do.
   constexpr int kRing = kPoints + 2;
@@ -194,24 +229,14 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
     }
   }
 
-  // A skirt hangs from every edge, a cell and a half deep, so where this tile meets a finer or
-  // coarser neighbor, whose edge follows the land more or less closely, no gap shows between them.
-  // Its sides face both ways, since a gap can be seen from either.
-  float depth = cell * 1.5f;
-  std::array<std::uint32_t, 4 * kCells> rim;
-  for (int n = 0; n < kCells; ++n) {
-    rim[n] = static_cast<std::uint32_t>(n);                                          // along z = 0
-    rim[kCells + n] = static_cast<std::uint32_t>(n * kPoints + kCells);              // along x = far
-    rim[2 * kCells + n] = static_cast<std::uint32_t>(kCells * kPoints + kCells - n);  // along z = far
-    rim[3 * kCells + n] = static_cast<std::uint32_t>((kCells - n) * kPoints);         // along x = 0
-  }
+  // A skirt hangs from every edge, so no hairline crack shows where tiles meet: their edges are
+  // stitched to meet exactly (stitchedTo), but the GPU places two tiles' points by sums that can
+  // round apart. Its sides face both ways, since a crack can be seen from either.
+  const std::array<std::uint32_t, 4 * kCells>& rim = rimOf();
   auto first = static_cast<std::uint32_t>(mesh->vertices.size());
-  for (std::uint32_t top : rim) {
-    render::Mesh::Vertex hanging = mesh->vertices[top];
-    hanging.position.y -= depth;
-    mesh->vertices.push_back(hanging);
-    mesh->colors.push_back(mesh->colors[top]);
-  }
+  mesh->vertices.resize(first + rim.size());
+  mesh->colors.resize(first + rim.size());
+  hang(*mesh, cell);
   for (std::uint32_t n = 0; n < rim.size(); ++n) {
     std::uint32_t next = (n + 1) % rim.size();
     std::uint32_t a = rim[n], b = rim[next], c = first + n, d = first + next;
@@ -219,6 +244,42 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
   }
   tile->mesh = std::move(mesh);
   return tile;
+}
+
+std::shared_ptr<const render::Mesh> Tile::stitchedTo(const std::array<const Tile*, 4>& coarser) const {
+  auto stitched = std::make_shared<render::Mesh>(*mesh);
+  float cell = key.size() / static_cast<float>(kCells);
+  glm::vec2 corner = key.corner();
+  for (int side = 0; side < 4; ++side) {
+    const Tile* beside = coarser[static_cast<std::size_t>(side)];
+    if (!beside) continue;
+    const render::Mesh& other = *beside->mesh;
+    float otherCell = beside->key.size() / static_cast<float>(kCells);
+    glm::vec2 otherCorner = beside->key.corner();
+    for (int n = 0; n <= kCells; ++n) {
+      glm::ivec2 at = side == 0 ? glm::ivec2(n, 0) : side == 1 ? glm::ivec2(kCells, n) : side == 2 ? glm::ivec2(n, kCells) : glm::ivec2(0, n);
+      // Where this point falls on the coarser tile's grid, which runs along its edge here.
+      glm::vec2 there = (corner + glm::vec2(at) * cell - otherCorner) / otherCell;
+      glm::ivec2 low = glm::clamp(glm::ivec2(glm::floor(there)), glm::ivec2(0), glm::ivec2(kCells - 1));
+      glm::vec2 f = glm::clamp(there - glm::vec2(low), 0.0f, 1.0f);
+      auto index = [&](int i, int j) { return static_cast<std::size_t>((low.y + j) * kPoints + low.x + i); };
+      float weights[4] = {(1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y};
+      std::size_t corners[4] = {index(0, 0), index(1, 0), index(0, 1), index(1, 1)};
+      float height = 0.0f;
+      glm::vec3 normal(0.0f), color(0.0f);
+      for (int k = 0; k < 4; ++k) {
+        height += other.vertices[corners[k]].position.y * weights[k];
+        normal += other.vertices[corners[k]].normal * weights[k];
+        color += glm::vec3(other.colors[corners[k]]) * weights[k];
+      }
+      std::size_t mine = static_cast<std::size_t>(at.y * kPoints + at.x);
+      stitched->vertices[mine].position.y = height;
+      stitched->vertices[mine].normal = glm::normalize(normal);
+      stitched->colors[mine] = glm::u8vec4(glm::u8vec3(color + 0.5f), 255);
+    }
+  }
+  hang(*stitched, cell);
+  return stitched;
 }
 
 }  // namespace archipelago::proclab

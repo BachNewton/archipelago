@@ -2,6 +2,7 @@
 
 #include <archipelago/render/scene.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 
@@ -57,6 +58,12 @@ struct Tile {
   // Works the tile out from the terrain, alone: each tile is made from the formula, never from
   // its neighbors, so any can be made on any thread at any time.
   static std::shared_ptr<const Tile> make(const Terrain& terrain, TileKey key);
+
+  // The mesh with its edges laid onto the coarser tiles beside it, one for each side or none where
+  // the tile beside it is as fine or finer: along such an edge, the points between the coarser
+  // tile's own take their height, facing and color from the coarser tile's edge, so the two meet
+  // with no step between them. The sides go along z = 0, x = far, z = far and x = 0.
+  std::shared_ptr<const render::Mesh> stitchedTo(const std::array<const Tile*, 4>& coarser) const;
 };
 
 }  // namespace archipelago::proclab

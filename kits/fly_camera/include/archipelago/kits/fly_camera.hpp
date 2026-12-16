@@ -39,6 +39,8 @@ class FlyCamera {
   void setPosition(glm::vec3 position) { position_ = position; }
   // Turns it to face this way.
   void face(glm::vec3 direction) { look_.face(direction); }
+  // The way it faces, a unit vector.
+  glm::vec3 facing() const { return look_.facing(); }
 
  private:
   LookCamera look_;

@@ -65,9 +65,10 @@ void Landscape::update(glm::vec3 camera, float detail) {
   }
   // Nearer tiles first, so each is drawn before what it hides behind it is shaded, and the order
   // is the same every run.
-  std::ranges::sort(shown_, {}, [&](const std::shared_ptr<const Tile>& tile) {
-    return distanceTo(camera, tile->key, tile->lowest, tile->highest);
+  std::ranges::sort(shown_, {}, [&](const Shown& shown) {
+    return distanceTo(camera, shown.tile->key, shown.tile->lowest, shown.tile->highest);
   });
+  stitch();
 
   std::erase_if(tiles_, [&](const auto& entry) { return entry.second.used + kKeepFrames < frame_; });
 
@@ -106,7 +107,43 @@ void Landscape::visit(Held& held, glm::vec3 camera, float detail) {
       return;
     }
   }
-  shown_.push_back(held.tile);
+  shown_.push_back({held.tile, held.tile->mesh});
+}
+
+void Landscape::stitch() {
+  std::unordered_map<TileKey, const Tile*, TileKeyHash> showing;
+  for (const Shown& shown : shown_) showing[shown.tile->key] = shown.tile.get();
+  for (Shown& shown : shown_) {
+    const TileKey& key = shown.tile->key;
+    float size = key.size();
+    glm::vec2 middle = key.corner() + glm::vec2(size * 0.5f);
+    // Just across each side's middle, a tile shown at a coarser level covers that whole side.
+    static constexpr glm::vec2 kAcross[4] = {{0.0f, -1.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f}};
+    std::array<const Tile*, 4> coarser{};
+    std::uint32_t levels = 0;
+    for (int side = 0; side < 4; ++side) {
+      glm::vec2 probe = middle + kAcross[side] * (size * 0.5f + size * 0.25f);
+      for (int level = key.level + 1; level <= kTopLevel; ++level) {
+        float wide = TileKey{level}.size();
+        TileKey there{level, static_cast<int>(std::floor(probe.x / wide)), static_cast<int>(std::floor(probe.y / wide))};
+        auto found = showing.find(there);
+        if (found == showing.end()) continue;
+        coarser[static_cast<std::size_t>(side)] = found->second;
+        levels |= static_cast<std::uint32_t>(level - key.level) << (side * 4);
+        break;
+      }
+    }
+    Held& held = tiles_.at(key);
+    if (levels == 0) {
+      held.stitched.reset();
+      continue;
+    }
+    if (!held.stitched || held.stitchedLevels != levels) {
+      held.stitched = shown.tile->stitchedTo(coarser);
+      held.stitchedLevels = levels;
+    }
+    shown.mesh = held.stitched;
+  }
 }
 
 bool Landscape::settled() {
