@@ -6,8 +6,8 @@
 
 namespace archipelago {
 
-// Runs a command and waits for it. Everything it prints lands in `output`. Returns its exit
-// code, or -1 if it couldn't start.
+// Runs a command and waits for it, with no window of its own. Everything it prints lands in
+// `output`. Returns its exit code, or -1 if it couldn't start.
 int runCommand(const std::vector<std::string>& arguments, std::string& output);
 
 // This program's own executable, and its process id.
@@ -20,7 +20,8 @@ unsigned long currentProcessId();
 void allowToTakeFocus(unsigned long processId);
 
 // A program running alongside this one, such as an island the launcher started. It shares this
-// program's console, and keeps running if this one ends first.
+// program's console, and keeps running if this one ends first. On Windows, started by a program
+// with no console to see, it gets no console window of its own.
 class Process {
  public:
   // Throws if the program can't start.
@@ -36,6 +37,7 @@ class Process {
 
  private:
   void* process_ = nullptr;
+  unsigned long id_ = 0;
   bool finished_ = false;
   int exitCode_ = 0;
 };

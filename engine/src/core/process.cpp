@@ -15,12 +15,14 @@
 namespace archipelago {
 namespace {
 
+#if !defined(_WIN32)
 std::vector<const char*> argv(const std::vector<std::string>& arguments) {
   std::vector<const char*> pointers;
   for (const std::string& argument : arguments) pointers.push_back(argument.c_str());
   pointers.push_back(nullptr);
   return pointers;
 }
+#endif
 
 }  // namespace
 
@@ -50,6 +52,112 @@ void allowToTakeFocus(unsigned long processId) {
 #endif
 }
 
+#if defined(_WIN32)
+namespace {
+
+// A command line Windows splits back into exactly these arguments.
+std::wstring commandLine(const std::vector<std::string>& arguments) {
+  std::wstring line;
+  for (const std::string& argument : arguments) {
+    std::wstring text(MultiByteToWideChar(CP_UTF8, 0, argument.data(), static_cast<int>(argument.size()), nullptr, 0), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, argument.data(), static_cast<int>(argument.size()), text.data(), static_cast<int>(text.size()));
+    if (!line.empty()) line += L' ';
+    if (!text.empty() && text.find_first_of(L" \t\"") == std::wstring::npos) {
+      line += text;
+      continue;
+    }
+    line += L'"';
+    std::size_t slashes = 0;
+    for (wchar_t c : text) {
+      if (c == L'\\') {
+        ++slashes;
+      } else if (c == L'"') {
+        line.append(slashes * 2 + 1, L'\\');
+        line += c;
+        slashes = 0;
+      } else {
+        line.append(slashes, L'\\');
+        line += c;
+        slashes = 0;
+      }
+    }
+    line.append(slashes * 2, L'\\');
+    line += L'"';
+  }
+  return line;
+}
+
+}  // namespace
+
+// On Windows, programs are started with no console window of their own: a console program started
+// by one without a visible console, such as the launcher started from a closed terminal, otherwise
+// opens a window of its own, which takes the player's focus.
+int runCommand(const std::vector<std::string>& arguments, std::string& output) {
+  SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+  HANDLE readEnd = nullptr, writeEnd = nullptr;
+  if (!CreatePipe(&readEnd, &writeEnd, &inherit, 0)) {
+    output = "Couldn't start " + arguments.front() + ": no pipe";
+    return -1;
+  }
+  SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nothing = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = nothing;
+  startup.hStdOutput = writeEnd;
+  startup.hStdError = writeEnd;
+  PROCESS_INFORMATION started{};
+  std::wstring line = commandLine(arguments);
+  BOOL ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &started);
+  CloseHandle(writeEnd);
+  if (nothing != INVALID_HANDLE_VALUE) CloseHandle(nothing);
+  if (!ok) {
+    CloseHandle(readEnd);
+    output = "Couldn't start " + arguments.front() + ": error " + std::to_string(GetLastError());
+    return -1;
+  }
+  output.clear();
+  char buffer[4096];
+  DWORD read = 0;
+  while (ReadFile(readEnd, buffer, sizeof(buffer), &read, nullptr) && read > 0) output.append(buffer, read);
+  CloseHandle(readEnd);
+  WaitForSingleObject(started.hProcess, INFINITE);
+  DWORD exitCode = 0;
+  GetExitCodeProcess(started.hProcess, &exitCode);
+  CloseHandle(started.hThread);
+  CloseHandle(started.hProcess);
+  return static_cast<int>(exitCode);
+}
+
+Process::Process(const std::vector<std::string>& arguments) {
+  // It shares this program's console when there's one to see; otherwise it runs with none.
+  DWORD flags = GetConsoleWindow() ? 0 : CREATE_NO_WINDOW;
+  STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+  PROCESS_INFORMATION started{};
+  std::wstring line = commandLine(arguments);
+  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &startup, &started)) {
+    throw std::runtime_error("Couldn't start " + arguments.front() + ": error " + std::to_string(GetLastError()));
+  }
+  CloseHandle(started.hThread);
+  process_ = started.hProcess;
+  id_ = started.dwProcessId;
+}
+
+unsigned long Process::id() const { return id_; }
+
+Process::~Process() { CloseHandle(static_cast<HANDLE>(process_)); }
+
+bool Process::finished() {
+  if (!finished_ && WaitForSingleObject(static_cast<HANDLE>(process_), 0) == WAIT_OBJECT_0) {
+    DWORD code = 0;
+    GetExitCodeProcess(static_cast<HANDLE>(process_), &code);
+    exitCode_ = static_cast<int>(code);
+    finished_ = true;
+  }
+  return finished_;
+}
+
+#else
 int runCommand(const std::vector<std::string>& arguments, std::string& output) {
   std::vector<const char*> args = argv(arguments);
   SDL_PropertiesID properties = SDL_CreateProperties();
@@ -93,5 +201,7 @@ bool Process::finished() {
   if (!finished_ && SDL_WaitProcess(static_cast<SDL_Process*>(process_), false, &exitCode_)) finished_ = true;
   return finished_;
 }
+
+#endif
 
 }  // namespace archipelago

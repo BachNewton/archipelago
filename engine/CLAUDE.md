@@ -29,6 +29,10 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   the frame loop.
 - In the dev build, shaders are read from the build's files rather than embedded, so a
   running island recompiles them when saved; tuning files reload the same way.
+- On Windows, the programs the app starts (the dev build's rebuilds and shader compiles, islands
+  from the launcher) get no console window of their own: started by a program with no console to
+  see, such as a launcher opened from a shell since closed, each would otherwise open one and take
+  the player's focus. An island shares the launcher's console when there's one to see.
 - Rendering runs clean under `--validation`; keep it reporting no errors.
 - The same scene draws the same way every run: batches go in the order the scene first lists
   them, never by memory address, so `--work`'s counts repeat exactly. Pixel shader runs depend
