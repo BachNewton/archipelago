@@ -38,6 +38,9 @@ adding to how the world is generated, learning about the process along the way (
   hundreds of kilometers. Tiles keep their true places in the world. The land's formula and the
   tiles' places are worked out in single precision, a few centimeters' rounding at 500 km and a
   couple of meters at 16,000 km, far finer than the finest cells until well past that.
+- Every tile works out the land's every octave, however far apart its points: leaving out a far
+  tile's octaves finer than its cells lowers and flattens distant peaks rather than averaging
+  them, since the ridges and the mountains' steepening are worked out from the finer noise.
 - Level of detail is the lever for speed: `land.detail`, the "Land detail" slider in the debug
   menu, with each setting's cost counted. Triangles grow with its square: at the ultrawide's size,
   the opening view draws 0.45 million at 2, 1.4 million at 4 and 4.4 million at 8. A frame rate
@@ -51,12 +54,6 @@ adding to how the world is generated, learning about the process along the way (
   one shown, which stays until the new one's meshes are all on the GPU and its land is as fine as it
   will be out to half each level of detail's reach, rather than waiting for every tile, which flight
   keeps asking for. The world replaced is let go on a thread of its own.
-- `land.cut_detail` makes each tile leave out the land finer than two of its cells, fading out what's
-  finer than four, as its points are too far apart to show it: distant tiles then show the land's
-  broad shape rather than chance points on its finest bumps, change less when they split, and do
-  less work (the two largest levels' tiles, with cells 8 and 16 km across, work out no height noise
-  at all). It changes the look, so it's off until the owner has chosen. Changing it makes the world
-  anew.
 - Debug tools for chasing what the owner sees in play: "Freeze tiles" (F) holds the tiles as they
   are while the camera moves, to tell changes from tiles changing apart from the view moving;
   "Stitch tile edges" off draws unstitched edges with skirts a cell and a half deep, and "Show

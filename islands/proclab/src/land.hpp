@@ -12,25 +12,18 @@ namespace archipelago::proclab {
 // alone, so any piece of it can be made without making its neighbors.
 class Terrain {
  public:
-  // With `cutDetail`, land sampled at points a cell apart leaves out the detail too fine for them to
-  // show (see height).
-  explicit Terrain(std::uint32_t seed, bool cutDetail = false) : seed_(seed), cutDetail_(cutDetail) {}
+  explicit Terrain(std::uint32_t seed) : seed_(seed) {}
 
-  // Meters above sea level at a point, x and z in meters. Sampled with others `cell` meters apart, as
-  // a tile's points are, a terrain that cuts detail leaves out the noise's octaves finer than two
-  // cells, fading out those between two and four, so a coarse tile shows the land's broad shape
-  // rather than chance points on its finest bumps, and does less work for it.
-  float height(float x, float z, float cell = 0.0f) const;
+  // Meters above sea level at a point, x and z in meters.
+  float height(float x, float z) const;
   // The ground's color there, linear RGB, from its height and how steep it is (`up`, the upward
   // part of its normal: 1 level, 0 a wall).
   glm::vec3 color(float x, float z, float height, float up) const;
 
   std::uint32_t seed() const { return seed_; }
-  bool cutsDetail() const { return cutDetail_; }
 
  private:
   std::uint32_t seed_;
-  bool cutDetail_;
 };
 
 // Which square of land a tile covers: at level 0 the smallest, each level up twice as wide, and

@@ -65,7 +65,6 @@ class ProcLab final : public Island {
     tuning.bind("world.seed", fileSeed_);
     tuning.bind("land.detail", detail_);
     tuning.bind("land.tint_tiles", tintTiles_);
-    tuning.bind("land.cut_detail", cutDetail_);
     tuning.bind("scrub.hours_per_second", scrubSpeed_);
 
     Input& input = context.input();
@@ -107,7 +106,7 @@ class ProcLab final : public Island {
     if (!land_) {
       seenFileSeed_ = fileSeed_;
       workers_ = std::make_shared<Workers>();
-      land_ = std::make_unique<Landscape>(Terrain(static_cast<std::uint32_t>(fileSeed_), cutDetail_), workers_);
+      land_ = std::make_unique<Landscape>(Terrain(static_cast<std::uint32_t>(fileSeed_)), workers_);
       if (startSet_) {
         // A view given in the tuning: the camera there, facing as it says.
         origin_ = glm::dvec2(start_.x, start_.z);
@@ -140,13 +139,8 @@ class ProcLab final : public Island {
       seenFileSeed_ = fileSeed_;
       wantedSeed_ = static_cast<std::uint32_t>(fileSeed_);
     }
-    // Cutting detail changes how every tile is made, so the world is made anew with it.
-    if (!next_ && !wantedSeed_ && cutDetail_ != land_->terrain().cutsDetail()) wantedSeed_ = land_->terrain().seed();
     if (!next_ && wantedSeed_) {
-      const Terrain& shown = land_->terrain();
-      if (*wantedSeed_ != shown.seed() || cutDetail_ != shown.cutsDetail()) {
-        next_ = std::make_unique<Landscape>(Terrain(*wantedSeed_, cutDetail_), workers_);
-      }
+      if (*wantedSeed_ != land_->terrain().seed()) next_ = std::make_unique<Landscape>(Terrain(*wantedSeed_), workers_);
       wantedSeed_.reset();
     }
 
@@ -304,7 +298,6 @@ class ProcLab final : public Island {
   float seenFileSeed_ = 0.0f;  // the file's seed when last looked at, to tell when it changes
   std::optional<std::uint32_t> wantedSeed_;  // a world asked for and not yet being made
   bool tintTiles_ = false;
-  bool cutDetail_ = false;  // tiles leave out detail finer than their cells (Terrain)
   bool freezeTiles_ = false;
   Tile::Seams seams_;
   ButtonAction newWorld_{}, freeze_{}, back_{}, forward_{}, pause_{}, quit_{};
