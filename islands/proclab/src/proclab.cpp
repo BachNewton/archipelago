@@ -79,6 +79,10 @@ class ProcLab final : public Island {
     debug.slider("Land detail", detail_, 1.0f, 12.0f, 0.5f);
     debug.toggle("Tint tiles by size", tintTiles_);
     debug.toggle("Freeze tiles", freezeTiles_);
+    debug.toggle("Stitch tile edges", seams_.stitch);
+    debug.toggle("Show skirts", seams_.showSkirts);
+    tuning.bind("land.stitch_edges", seams_.stitch);
+    tuning.bind("land.show_skirts", seams_.showSkirts);
     debug.slider("Field of view", fieldOfView_, 5.0f, 90.0f, 1.0f);
     tuning.bind("camera.field_of_view", fieldOfView_);
     debug.button("Report this view", [this] { reportWanted_ = true; });
@@ -165,6 +169,8 @@ class ProcLab final : public Island {
     }
     // Frozen, the tiles stay as they are wherever the camera goes, to tell what changes as tiles
     // change from what changes as the view moves.
+    land_->setSeams(seams_);
+    if (next_) next_->setSeams(seams_);
     if (!freezeTiles_) bring(*land_);
 
     float hour = clock_.hour();
@@ -273,9 +279,10 @@ class ProcLab final : public Island {
     glm::vec2 window = context.windowSize();
     std::string tune = std::format(
         "--tune world.seed={} --tune land.detail={} --tune clock.start_hour={:.3f} --tune camera.field_of_view={} "
-        "--tune start.set=true --tune start.x={:.1f} --tune start.y={:.1f} --tune start.z={:.1f} --tune start.yaw={:.2f} "
-        "--tune start.pitch={:.2f}",
-        land_->terrain().seed(), detail_, clock_.hour(), fieldOfView_, at.x, near.y, at.y, yaw, pitch);
+        "--tune land.stitch_edges={} --tune land.show_skirts={} --tune start.set=true --tune start.x={:.1f} "
+        "--tune start.y={:.1f} --tune start.z={:.1f} --tune start.yaw={:.2f} --tune start.pitch={:.2f}",
+        land_->terrain().seed(), detail_, clock_.hour(), fieldOfView_, seams_.stitch, seams_.showSkirts, at.x, near.y, at.y,
+        yaw, pitch);
     std::string entry = std::format(
         "{:%Y-%m-%d %H:%M:%S}\n  world {}, {:.0f} m above the sea, {:.1f} km from the middle, facing {:.1f}° round and "
         "{:.1f}° up, {}° of view, at {:.2f} o'clock, detail {}, tiles {}{}, window {:.0f}x{:.0f}\n  {}\n\n",
@@ -301,6 +308,7 @@ class ProcLab final : public Island {
   bool wantsNewWorld_ = false;
   bool tintTiles_ = false;
   bool freezeTiles_ = false;
+  Tile::Seams seams_;
   ButtonAction newWorld_{}, freeze_{}, back_{}, forward_{}, pause_{}, quit_{};
 
   // Tuning: defaults, until tuning.toml says otherwise.

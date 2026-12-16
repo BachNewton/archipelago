@@ -8,6 +8,8 @@ seed = 1                  # the world it opens on: the same seed always makes th
 # camera is within this many of its widths. More detail costs more triangles and more tiles to make.
 detail = 4.0
 tint_tiles = false        # each tile tinted by its size, to see where the detail changes
+stitch_edges = true       # tiles' edges laid onto coarser tiles beside them; off, they follow the land, deep skirts covering the steps
+show_skirts = false       # skirts painted magenta, to see where they show
 
 [camera]
 mouse_turn = 0.004        # radians per pixel the mouse moves

@@ -40,6 +40,12 @@ class Landscape {
     std::shared_ptr<const render::Mesh> mesh;
   };
   const std::vector<Shown>& shown() const { return shown_; }
+  // How tiles' edges are drawn, the tiles shown redrawn at once, frozen or not.
+  void setSeams(Tile::Seams seams) {
+    if (seams == seams_) return;
+    seams_ = seams;
+    stitch();
+  }
   const Terrain& terrain() const { return terrain_; }
   std::size_t held() const { return tiles_.size(); }
 
@@ -53,10 +59,12 @@ class Landscape {
   struct Held {
     std::shared_ptr<const Tile> tile;
     std::uint64_t used = 0;
-    // Its mesh stitched to the coarser tiles beside it, and how many levels coarser each side's
-    // is, four bits a side: it changes only as the tiles beside it change, so it's kept until then.
-    std::shared_ptr<const render::Mesh> stitched;
-    std::uint32_t stitchedLevels = 0;
+    // Its mesh as drawn, stitched to the coarser tiles beside it, with how many levels coarser each
+    // side's is, four bits a side, and the seams it was made for: it changes only as those do, so
+    // it's kept until then.
+    std::shared_ptr<const render::Mesh> drawn;
+    std::uint32_t drawnLevels = 0;
+    Tile::Seams drawnSeams;
   };
   struct Ask {
     TileKey key;
@@ -70,6 +78,7 @@ class Landscape {
   Terrain terrain_;
   std::unordered_map<TileKey, Held, TileKeyHash> tiles_;
   std::vector<Shown> shown_;
+  Tile::Seams seams_;
   std::vector<Ask> asks_;
   std::uint64_t frame_ = 0;
 

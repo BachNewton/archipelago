@@ -40,6 +40,8 @@ adding to how the world is generated, learning about the process along the way (
   shows any world headless.
 - Debug tools for chasing what the owner sees in play: "Freeze tiles" (F) holds the tiles as they
   are while the camera moves, to tell changes from tiles changing apart from the view moving;
+  "Stitch tile edges" off puts back unstitched edges with skirts a cell and a half deep, and "Show
+  skirts" paints them magenta, so whether a flicker comes from the seams can be seen in play;
   "Field of view" narrows the view to look closely at something far off; and "Report this view"
   appends the moment, with a ready line of `--tune` values that opens on it (`start.*`), to
   `proclab-views.txt` in the system's temporary folder, so a headless run can show it exactly.

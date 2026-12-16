@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace archipelago::proclab {
 namespace {
@@ -162,18 +163,22 @@ const std::array<std::uint32_t, 4 * Tile::kCells>& rimOf() {
   return rim;
 }
 
-// Hangs the skirt, the points after the grid's, a short way below the edge points it hangs from:
-// a cell's depth is plenty for a crack, and never deep enough to show past a slope.
-void hang(render::Mesh& mesh, float cell) {
+// Hangs the skirt, the points after the grid's, below the edge points it hangs from, `depth`
+// meters, in their colors or in `paint`.
+void hang(render::Mesh& mesh, float depth, std::optional<glm::u8vec4> paint = std::nullopt) {
   const auto& rim = rimOf();
   std::size_t first = static_cast<std::size_t>(kPoints) * kPoints;
   for (std::size_t n = 0; n < rim.size(); ++n) {
     render::Mesh::Vertex hanging = mesh.vertices[rim[n]];
-    hanging.position.y -= cell * 0.25f;
+    hanging.position.y -= depth;
     mesh.vertices[first + n] = hanging;
-    mesh.colors[first + n] = mesh.colors[rim[n]];
+    mesh.colors[first + n] = paint.value_or(mesh.colors[rim[n]]);
   }
 }
+
+// A stitched tile's skirt covers only the GPU's rounding cracks, so a quarter of a cell is plenty
+// and never deep enough to show past a slope; an unstitched tile's covers the steps between tiles.
+constexpr float kStitchedSkirt = 0.25f, kUnstitchedSkirt = 1.5f;
 
 }  // namespace
 
@@ -236,7 +241,7 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
   auto first = static_cast<std::uint32_t>(mesh->vertices.size());
   mesh->vertices.resize(first + rim.size());
   mesh->colors.resize(first + rim.size());
-  hang(*mesh, cell);
+  hang(*mesh, cell * kStitchedSkirt);
   for (std::uint32_t n = 0; n < rim.size(); ++n) {
     std::uint32_t next = (n + 1) % rim.size();
     std::uint32_t a = rim[n], b = rim[next], c = first + n, d = first + next;
@@ -246,11 +251,11 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
   return tile;
 }
 
-std::shared_ptr<const render::Mesh> Tile::stitchedTo(const std::array<const Tile*, 4>& coarser) const {
+std::shared_ptr<const render::Mesh> Tile::drawn(const std::array<const Tile*, 4>& coarser, Seams seams) const {
   auto stitched = std::make_shared<render::Mesh>(*mesh);
   float cell = key.size() / static_cast<float>(kCells);
   glm::vec2 corner = key.corner();
-  for (int side = 0; side < 4; ++side) {
+  for (int side = 0; side < 4 && seams.stitch; ++side) {
     const Tile* beside = coarser[static_cast<std::size_t>(side)];
     if (!beside) continue;
     const render::Mesh& other = *beside->mesh;
@@ -278,7 +283,8 @@ std::shared_ptr<const render::Mesh> Tile::stitchedTo(const std::array<const Tile
       stitched->colors[mine] = glm::u8vec4(glm::u8vec3(color + 0.5f), 255);
     }
   }
-  hang(*stitched, cell);
+  hang(*stitched, cell * (seams.stitch ? kStitchedSkirt : kUnstitchedSkirt),
+       seams.showSkirts ? std::optional(glm::u8vec4(255, 0, 255, 255)) : std::nullopt);
   return stitched;
 }
 

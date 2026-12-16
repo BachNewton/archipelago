@@ -134,15 +134,18 @@ void Landscape::stitch() {
       }
     }
     Held& held = tiles_.at(key);
-    if (levels == 0) {
-      held.stitched.reset();
+    // A tile as it's made is stitched, with nothing coarser beside it and its skirts unpainted.
+    if (levels == 0 && seams_ == Tile::Seams{}) {
+      held.drawn.reset();
+      shown.mesh = shown.tile->mesh;
       continue;
     }
-    if (!held.stitched || held.stitchedLevels != levels) {
-      held.stitched = shown.tile->stitchedTo(coarser);
-      held.stitchedLevels = levels;
+    if (!held.drawn || held.drawnLevels != levels || held.drawnSeams != seams_) {
+      held.drawn = shown.tile->drawn(coarser, seams_);
+      held.drawnLevels = levels;
+      held.drawnSeams = seams_;
     }
-    shown.mesh = held.stitched;
+    shown.mesh = held.drawn;
   }
 }
 

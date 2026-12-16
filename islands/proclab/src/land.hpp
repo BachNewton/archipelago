@@ -59,11 +59,19 @@ struct Tile {
   // its neighbors, so any can be made on any thread at any time.
   static std::shared_ptr<const Tile> make(const Terrain& terrain, TileKey key);
 
+  // How a tile's edges are drawn, for the debug menu's seam switches.
+  struct Seams {
+    bool stitch = true;        // laid onto coarser tiles beside it, with shallow skirts
+    bool showSkirts = false;   // skirts magenta, to see where they show
+    bool operator==(const Seams&) const = default;
+  };
+
   // The mesh with its edges laid onto the coarser tiles beside it, one for each side or none where
   // the tile beside it is as fine or finer: along such an edge, the points between the coarser
   // tile's own take their height, facing and color from the coarser tile's edge, so the two meet
-  // with no step between them. The sides go along z = 0, x = far, z = far and x = 0.
-  std::shared_ptr<const render::Mesh> stitchedTo(const std::array<const Tile*, 4>& coarser) const;
+  // with no step between them. The sides go along z = 0, x = far, z = far and x = 0. Unstitched, the
+  // edges follow the land and the skirts hang a cell and a half to cover the steps between tiles.
+  std::shared_ptr<const render::Mesh> drawn(const std::array<const Tile*, 4>& coarser, Seams seams) const;
 };
 
 }  // namespace archipelago::proclab
