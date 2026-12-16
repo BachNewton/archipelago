@@ -644,7 +644,9 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
   VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   depth.depthTestEnable = VK_TRUE;
   depth.depthWriteEnable = scene ? VK_TRUE : VK_FALSE;
-  depth.depthCompareOp = scene ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_LESS_OR_EQUAL;
+  // The scene's depth runs from 1 at the camera to 0 at the far plane (see the projection), so
+  // nearer is greater; shadows keep their own, nearer being less.
+  depth.depthCompareOp = shadow ? VK_COMPARE_OP_LESS : scene ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_GREATER_OR_EQUAL;
 
   VkPipelineColorBlendAttachmentState blendAttachment{};
   // A cut-out surface's alpha only says how much of the pixel it covers; the picture stays opaque.
@@ -1072,7 +1074,11 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   // This frame's camera and lights.
   float aspect = static_cast<float>(size_.width) / static_cast<float>(std::max(1u, size_.height));
   glm::mat4 view = glm::lookAt(scene.camera.position, scene.camera.target, scene.camera.up);
-  glm::mat4 projection = glm::perspective(scene.camera.verticalFov, aspect, scene.camera.nearPlane, scene.camera.farPlane);
+  // Depth reversed: 1 at the near plane, 0 at the far one. A float is finest near 0, which offsets
+  // how a perspective's depth crowds toward the far plane, so depth is about as precise at every
+  // distance. Ordered from 0 to 1, distant surfaces only a few hundred meters apart could not be
+  // told apart tens of kilometers off, and flickered in front of each other as the camera moved.
+  glm::mat4 projection = glm::perspective(scene.camera.verticalFov, aspect, scene.camera.farPlane, scene.camera.nearPlane);
   projection[1][1] *= -1.0f;  // Vulkan's y axis points down
   glm::mat4 viewProjection = projection * view;
   // Inverted in double precision: with the far plane thousands of times farther than the near
@@ -1225,7 +1231,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
   depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
   depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  depth.clearValue.depthStencil = {1.0f, 0};
+  depth.clearValue.depthStencil = {0.0f, 0};  // the far plane: depth is reversed
 
   VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
   rendering.renderArea = {{0, 0}, size_};

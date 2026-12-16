@@ -717,7 +717,7 @@ void WaterRenderer::createPipeline(std::span<const std::uint32_t> spirv) {
   VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   depth.depthTestEnable = VK_TRUE;
   depth.depthWriteEnable = VK_FALSE;
-  depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+  depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;  // depth is reversed: nearer is greater
   // The water's light, added to what's behind it times how much of that still shows.
   VkPipelineColorBlendAttachmentState blendAttachment{};
   blendAttachment.blendEnable = VK_TRUE;

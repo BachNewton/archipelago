@@ -31,7 +31,7 @@ VertexOutput vertexMain(uint vertex : SV_VulkanVertexID) {
     // One triangle big enough to cover the screen.
     float2 corner = float2(float((vertex << 1) & 2), float(vertex & 2)) * 2.0 - 1.0;
     VertexOutput output;
-    output.position = float4(corner, 1.0, 1.0);
+    output.position = float4(corner, 0.0, 1.0);  // depth is reversed: 0 is the farthest
     output.screen = corner;
     return output;
 }
@@ -105,7 +105,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     // The point on the far plane behind this pixel, kept in homogeneous form: its w shrinks toward
     // nothing as the far plane recedes, so the direction is found without dividing by it.
     float4 far = frame.inverseViewProjection[0] * input.screen.x + frame.inverseViewProjection[1] * input.screen.y
-               + frame.inverseViewProjection[2] * 1.0 + frame.inverseViewProjection[3];
+               + frame.inverseViewProjection[2] * 0.0 + frame.inverseViewProjection[3];
     float3 direction = normalize(far.xyz - frame.cameraPosition.xyz * far.w);
     if (hasAtmosphere(frame)) return float4(atmosphereSky(direction), 1.0);
     float3 color = frame.skyColor.rgb;

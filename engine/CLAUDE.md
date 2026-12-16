@@ -34,6 +34,10 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   see, such as a launcher opened from a shell since closed, each would otherwise open one and take
   the player's focus. An island shares the launcher's console when there's one to see.
 - Rendering runs clean under `--validation`; keep it reporting no errors.
+- Depth is reversed: 1 at the near plane and 0 at the far one, nearer surfaces passing as
+  greater, so it's about as precise at every distance and surfaces tens of kilometers off keep
+  their order (a float is finest near 0, which offsets how a perspective crowds its depth toward
+  the far plane). The sky is drawn at depth 0. Shadow maps keep their own ordinary depth.
 - The same scene draws the same way every run: batches go in the order the scene first lists
   them, never by memory address, so `--work`'s counts repeat exactly. Pixel shader runs depend
   on draw order, since a shape drawn behind one already there is skipped before it's shaded.
