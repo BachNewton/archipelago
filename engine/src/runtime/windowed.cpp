@@ -191,7 +191,9 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
                                                 return glm::vec2(static_cast<float>(pixels.width), static_cast<float>(pixels.height));
                                               },
                                               [&](Cursor cursor) { cursors.set(cursor); }}},
-                          world, debug, tuning, cargo);
+                          world, debug, tuning, cargo, true,
+                          {[&](const std::shared_ptr<const render::Mesh>& mesh) { renderer.prepare(mesh); },
+                           [&](const std::shared_ptr<const render::Mesh>& mesh) { return renderer.ready(mesh); }});
 
     addEngineOptions(debug, settings, std::string(entry.info.name), island->hasWorld());
     island->start(context);

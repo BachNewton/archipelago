@@ -41,6 +41,19 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
 - The same scene draws the same way every run: batches go in the order the scene first lists
   them, never by memory address, so `--work`'s counts repeat exactly. Pixel shader runs depend
   on draw order, since a shape drawn behind one already there is skipped before it's shaded.
+- Meshes are copied to the GPU in the first frame that draws them, one buffer each, a mesh without
+  bones or colors of its own reading shared ones. Copying takes the CPU a moment per mesh, so an
+  island bringing in many at once, as a world streamed in pieces does, prepares them
+  (`IslandContext::prepare`) and draws each once it's `ready`: a frame copies prepared meshes only
+  until it has copied 2 MB (`Renderer::kUploadBytes`), the meshes it draws included. A mesh neither
+  drawn nor prepared for three seconds gives up its copy, so GPU memory follows what's drawn, and
+  copies are freed 64 a frame, so a world let go at once doesn't hold a frame up either. When
+  frames don't keep pace with the clock, as headless, every mesh is ready at once and copied in the
+  frame that draws it, so a picture or recording shows it from its first frame. `--work` also
+  counts what the run's frames copied (meshes, bytes, buffers made and freed, in all and the most in
+  one frame), and `--real-time` runs headless as in play, every frame drawn and the island's
+  background work not waited for, to count it as a window would; those counts vary a little from run
+  to run, as the work lands when the machine finishes it.
 - An island's downloads are all on disk before it starts: in a window, the files missing from the
   cache download first, on a progress screen of their own that retries every few seconds and
   quits on Escape or Back; headless runs download them and fail at the first error. Each file

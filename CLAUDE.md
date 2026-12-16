@@ -160,8 +160,9 @@ CMake enforces it.
   The dev build uses the folder when it's there, so the island works before any upload.
 - Check your own work without the owner looking: `--headless` renders a frame to a PNG
   (`--stats`, `--debug-menu` and `--time` add the overlay, the menu and frame timings, and
-  `--work` the frame's work). An island with randomness needs a fixed seed through `--tune`
-  for its counts to repeat, as the asteroid's `rock.seed` does.
+  `--work` the frame's work; `--real-time` runs it as in play, not waiting for background work).
+  An island with randomness needs a fixed seed through `--tune` for its counts to repeat, as the
+  asteroid's `rock.seed` does.
 - When motion is the question, show the owner a video, not stills: `--record <seconds>` writes
   an MP4 (24 FPS by default, through ffmpeg), `--script` plays input from a file by action name,
   and `--tune key=value` overrides tuning, so versions of one moment can be recorded and put

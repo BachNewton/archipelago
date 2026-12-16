@@ -10,8 +10,15 @@ adding to how the world is generated, learning about the process along the way (
   alone, so any piece can be made at any distance and any level of detail without making its
   neighbours. The same seed always makes the same world.
 - The frame never waits for the world: land is generated in the background, and a piece that
-  isn't ready yet shows a coarser one, never a hole or a hitch. Only the first frame waits, for
-  the nine largest tiles, a few milliseconds' work, so the land is there from the start.
+  isn't ready yet shows a coarser one, never a hole or a hitch. A tile is ready once it's made and
+  its mesh is on the GPU, where meshes are copied a few a frame (`IslandContext::prepare`). Only the
+  first frame waits, for the nine largest tiles, a few milliseconds' work, so the land is there
+  from the start. Tiles are made by threads shared by every world, half the cores, since the
+  machine is shared and the frame needs some.
+- Every tile shown keeps its mesh on the GPU, out of view too, so turning the camera brings nothing
+  new at once; the meshes kept only to be shown again (coarser tiles under finer ones, and the
+  unstitched forms of stitched tiles) give up their GPU copies a few seconds after they were last
+  drawn.
 - The land is natural and Earth-like, judged against real places and photos: not blocks, and not
   alien. It's a surface, a height over each point, made to be looked at: no digging, caves or
   overhangs. The world is endless and flat, not a planet.
@@ -40,7 +47,16 @@ adding to how the world is generated, learning about the process along the way (
   button, makes a new random world. `world.seed` in the tuning picks one, so `--tune world.seed=N`
   shows any world headless; a world shown changes with the file's seed only when that value
   changes, since saving the file applies all its values again. `start.*` opens on a given view
-  instead of the overlook, for a headless run to show a chosen spot.
+  instead of the overlook, for a headless run to show a chosen spot. A new world is made beside the
+  one shown, which stays until the new one's meshes are all on the GPU and its land is as fine as it
+  will be out to half each level of detail's reach, rather than waiting for every tile, which flight
+  keeps asking for. The world replaced is let go on a thread of its own.
+- `land.cut_detail` makes each tile leave out the land finer than two of its cells, fading out what's
+  finer than four, as its points are too far apart to show it: distant tiles then show the land's
+  broad shape rather than chance points on its finest bumps, change less when they split, and do
+  less work (the two largest levels' tiles, with cells 8 and 16 km across, work out no height noise
+  at all). It changes the look, so it's off until the owner has chosen. Changing it makes the world
+  anew.
 - Debug tools for chasing what the owner sees in play: "Freeze tiles" (F) holds the tiles as they
   are while the camera moves, to tell changes from tiles changing apart from the view moving;
   "Stitch tile edges" off draws unstitched edges with skirts a cell and a half deep, and "Show

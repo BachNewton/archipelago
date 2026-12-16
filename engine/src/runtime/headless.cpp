@@ -40,8 +40,27 @@ std::string grouped(std::uint64_t value) {
 
 std::string megabytes(std::uint64_t bytes) { return std::format("{:.1f} MB", static_cast<double>(bytes) / (1024.0 * 1024.0)); }
 
-void reportWork(const render::Renderer::Work& work, const physics::World::Counts& physics, const HeadlessOptions& options,
-                const std::string& gpu) {
+// What the run's frames copied to the GPU for meshes: all of them together, and the most any one
+// frame did of each.
+struct UploadTally {
+  int frames = 0;
+  render::Renderer::Uploads total, most;
+
+  void add(const render::Renderer::Uploads& frame) {
+    ++frames;
+    total.meshes += frame.meshes;
+    total.bytes += frame.bytes;
+    total.buffersMade += frame.buffersMade;
+    total.buffersFreed += frame.buffersFreed;
+    most.meshes = std::max(most.meshes, frame.meshes);
+    most.bytes = std::max(most.bytes, frame.bytes);
+    most.buffersMade = std::max(most.buffersMade, frame.buffersMade);
+    most.buffersFreed = std::max(most.buffersFreed, frame.buffersFreed);
+  }
+};
+
+void reportWork(const render::Renderer::Work& work, const physics::World::Counts& physics, const UploadTally& uploads,
+                const HeadlessOptions& options, const std::string& gpu) {
   double pixels = static_cast<double>(options.width) * options.height;
   log::info("Work for frame {} at {}x{}, on {}:", options.frames, options.width, options.height, gpu);
   log::info("  {:<10} {:>6} {:>7} {:>11} {:>12} {:>12} {:>9} {:>13}", "pass", "draws", "shapes", "triangles", "vertex runs",
@@ -69,8 +88,13 @@ void reportWork(const render::Renderer::Work& work, const physics::World::Counts
   if (!work.shaderRunsCounted) log::info("  (this GPU can't count shader runs)");
   log::info("  Pictures: drawn at {} sample(s) a pixel, {} cleared and drawn over{}", work.samples, megabytes(work.drawnBytes),
             work.resolvedBytes ? std::format(", resolved into {}", megabytes(work.resolvedBytes)) : "");
-  log::info("  GPU memory: {} in use; textures {}, meshes {}", megabytes(work.gpuBytes), megabytes(work.textureBytes),
-            megabytes(work.meshBytes));
+  log::info("  GPU memory: {} in use; textures {}, meshes {} ({} meshes)", megabytes(work.gpuBytes), megabytes(work.textureBytes),
+            megabytes(work.meshBytes), grouped(work.meshes));
+  log::info("  Meshes copied to the GPU over the run's {} frames drawn: {} meshes, {}, {} buffers made and {} freed", uploads.frames,
+            grouped(uploads.total.meshes), megabytes(uploads.total.bytes), grouped(uploads.total.buffersMade),
+            grouped(uploads.total.buffersFreed));
+  log::info("    the most in one frame: {} meshes, {}, {} buffers made, {} freed", grouped(uploads.most.meshes),
+            megabytes(uploads.most.bytes), grouped(uploads.most.buffersMade), grouped(uploads.most.buffersFreed));
   log::info("  Physics: {} bodies, {} awake", grouped(physics.bodies), grouped(physics.awake));
 }
 
@@ -110,7 +134,9 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
   }
-  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning, cargo, false);
+  IslandContext context(AppContext(input, islandInterface, std::move(window)), world, debug, tuning, cargo, options.realTime,
+                        {[&](const std::shared_ptr<const render::Mesh>& mesh) { renderer.prepare(mesh); },
+                         [&](const std::shared_ptr<const render::Mesh>& mesh) { return renderer.ready(mesh); }});
   addEngineOptions(debug, settings, std::string(entry.info.name), island->hasWorld());
   island->start(context);
   settings.antiAliasing = options.graphics.antiAliasing && island->antiAliasing();
@@ -129,7 +155,18 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     world.step(step);
     time += step;
   };
-  for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) simulate();
+  UploadTally uploads;
+  for (int frame = 0; frame < options.frames && !context.quitRequested(); ++frame) {
+    simulate();
+    // As in play, each frame is drawn, copying to the GPU what it brings.
+    if (options.realTime) {
+      render::Scene scene;
+      island->draw(context, scene);
+      renderer.setFrameSeconds(step);
+      renderer.drawAndWait(scene);
+      uploads.add(renderer.uploads());
+    }
+  }
 
   // The engine's own interface, when asked for: the stats overlay and the debug menu.
   std::unique_ptr<ui::StatsOverlay> statsOverlay;
@@ -181,6 +218,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
       ++frameNumber;
       render::Renderer::StageTimes times;
       renderer.drawAndWait(timed, drawUi, nullptr, &times);
+      uploads.add(renderer.uploads());
       drawing.push_back(since(drawStart));
       stagesMeasured = times.measured;
       for (std::size_t i = 0; i < stages.size(); ++i) stages[i].push_back(times.milliseconds[i]);
@@ -233,6 +271,7 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
       ui.update();
       ++frameNumber;
       video.add(renderer.capture(scene, drawUi));
+      uploads.add(renderer.uploads());
     }
     video.finish();
     log::info("Recorded {:.1f} s ({} frames, {} a second, {}x{}) to {}", options.recordSeconds, count, perSecond, options.width,
@@ -247,8 +286,10 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
     // A first frame for the exposure to settle on, so the pictured one is drawn at it, as in play.
     ++frameNumber;
     renderer.drawAndWait(scene, drawUi);
+    uploads.add(renderer.uploads());
     ++frameNumber;
     render::Pixels pixels = renderer.capture(scene, drawUi);
+    uploads.add(renderer.uploads());
     render::writePng(options.output, pixels);
     log::info("Rendered frame {} ({}x{}) to {}", options.frames, options.width, options.height, options.output.string());
     if (options.countWork) {
@@ -256,7 +297,8 @@ int runHeadless(const IslandEntry& entry, const HeadlessOptions& options) {
       render::Renderer::Work work;
       ++frameNumber;
       renderer.drawAndWait(scene, drawUi, &work);
-      reportWork(work, world.counts(), options, gpu.name());
+      uploads.add(renderer.uploads());
+      reportWork(work, world.counts(), uploads, options, gpu.name());
     }
   }
 

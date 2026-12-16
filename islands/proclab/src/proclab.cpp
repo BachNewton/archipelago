@@ -10,12 +10,16 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
+#include <future>
 #include <memory>
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace archipelago::proclab {
 namespace {
@@ -61,6 +65,7 @@ class ProcLab final : public Island {
     tuning.bind("world.seed", fileSeed_);
     tuning.bind("land.detail", detail_);
     tuning.bind("land.tint_tiles", tintTiles_);
+    tuning.bind("land.cut_detail", cutDetail_);
     tuning.bind("scrub.hours_per_second", scrubSpeed_);
 
     Input& input = context.input();
@@ -101,7 +106,8 @@ class ProcLab final : public Island {
     // highest mountain near the middle.
     if (!land_) {
       seenFileSeed_ = fileSeed_;
-      land_ = std::make_unique<Landscape>(static_cast<std::uint32_t>(fileSeed_));
+      workers_ = std::make_shared<Workers>();
+      land_ = std::make_unique<Landscape>(Terrain(static_cast<std::uint32_t>(fileSeed_), cutDetail_), workers_);
       if (startSet_) {
         // A view given in the tuning: the camera there, facing as it says.
         origin_ = glm::dvec2(start_.x, start_.z);
@@ -114,10 +120,10 @@ class ProcLab final : public Island {
       // The nine largest tiles before the first frame, a few milliseconds' work, so the land is
       // never missing; every finer tile comes as it's made.
       glm::vec3 at = camera_.position();
-      land_->update(world(at), detail_);
+      land_->update(world(at), detail_, context);
       while (!land_->covered()) {
         land_->waitForWork();
-        land_->update(world(at), detail_);
+        land_->update(world(at), detail_, context);
       }
     }
 
@@ -134,8 +140,13 @@ class ProcLab final : public Island {
       seenFileSeed_ = fileSeed_;
       wantedSeed_ = static_cast<std::uint32_t>(fileSeed_);
     }
+    // Cutting detail changes how every tile is made, so the world is made anew with it.
+    if (!next_ && !wantedSeed_ && cutDetail_ != land_->terrain().cutsDetail()) wantedSeed_ = land_->terrain().seed();
     if (!next_ && wantedSeed_) {
-      if (*wantedSeed_ != land_->terrain().seed()) next_ = std::make_unique<Landscape>(*wantedSeed_);
+      const Terrain& shown = land_->terrain();
+      if (*wantedSeed_ != shown.seed() || cutDetail_ != shown.cutsDetail()) {
+        next_ = std::make_unique<Landscape>(Terrain(*wantedSeed_, cutDetail_), workers_);
+      }
       wantedSeed_.reset();
     }
 
@@ -160,21 +171,21 @@ class ProcLab final : public Island {
     }
 
     // The land for where the camera is now. A new world is made in the background while the old one
-    // shows, and swapped in once it has all its detail here. Headless runs wait for every tile, so
-    // what they show doesn't depend on the machine's speed.
+    // shows, and swapped in once every mesh it shows is on the GPU and its land is as fine as it will
+    // be out to half the reach of each level of detail: the rest comes as it's made, as it does in
+    // flight, which would keep a world asking for tiles. Headless runs wait for every tile, so what
+    // they show doesn't depend on the machine's speed.
     detail_ = std::clamp(detail_, 1.0f, 12.0f);
     auto bring = [&](Landscape& land) {
-      land.update(world(at), detail_);
+      land.update(world(at), detail_, context);
       while (!context.realTime() && !land.settled()) {
         land.waitForWork();
-        land.update(world(at), detail_);
+        land.update(world(at), detail_, context);
       }
     };
     if (next_) {
       bring(*next_);
-      if (next_->settled()) {
-        land_ = std::move(next_);
-      }
+      if (next_->covered() && next_->wanting() > detail_ && next_->drawable()) letGo(std::exchange(land_, std::move(next_)));
     }
     // Frozen, the tiles stay as they are wherever the camera goes, to tell what changes as tiles
     // change from what changes as the view moves.
@@ -232,6 +243,13 @@ class ProcLab final : public Island {
   }
 
  private:
+  // A world swapped out is let go on a thread of its own: it waits for the tiles being made for it and
+  // frees thousands of meshes, which would hold up a frame.
+  void letGo(std::unique_ptr<Landscape> land) {
+    std::erase_if(leaving_, [](const std::future<void>& gone) { return gone.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    leaving_.push_back(std::async(std::launch::async, [land = std::move(land)]() mutable { land.reset(); }));
+  }
+
   // Where a point the camera's near is in the world.
   glm::vec3 world(glm::vec3 near) const {
     return {static_cast<float>(origin_.x + near.x), near.y, static_cast<float>(origin_.y + near.z)};
@@ -276,14 +294,17 @@ class ProcLab final : public Island {
   kits::FlyCamera camera_;
   kits::SkyClock clock_;
   glm::dvec2 origin_{0.0};  // where in the world everything is drawn from, along x and z
+  std::shared_ptr<Workers> workers_;  // making the tiles of every world
   std::unique_ptr<Landscape> land_;  // the world shown
   std::unique_ptr<Landscape> next_;  // a new world being made, until it's ready to show
+  std::vector<std::future<void>> leaving_;  // worlds swapped out, being let go
   std::shared_ptr<const render::Material> matte_ = std::make_shared<render::Material>(render::Material{.roughness = 0.95f});
   ui::Document* panel_ = nullptr;
   bool wantsNewWorld_ = false;
   float seenFileSeed_ = 0.0f;  // the file's seed when last looked at, to tell when it changes
   std::optional<std::uint32_t> wantedSeed_;  // a world asked for and not yet being made
   bool tintTiles_ = false;
+  bool cutDetail_ = false;  // tiles leave out detail finer than their cells (Terrain)
   bool freezeTiles_ = false;
   Tile::Seams seams_;
   ButtonAction newWorld_{}, freeze_{}, back_{}, forward_{}, pause_{}, quit_{};

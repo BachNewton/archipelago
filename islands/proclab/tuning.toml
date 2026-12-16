@@ -10,6 +10,7 @@ detail = 4.0
 tint_tiles = false        # each tile tinted by its size, to see where the detail changes
 stitch_edges = true       # tiles' edges laid onto coarser tiles beside them; off, they follow the land, deep skirts covering the steps
 show_skirts = false       # skirts painted magenta, to see where they show
+cut_detail = false        # each tile leaves out land finer than two of its cells, which it can't show; changes the look
 
 [camera]
 mouse_turn = 0.004        # radians per pixel the mouse moves

@@ -15,6 +15,7 @@
 #include <span>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace archipelago::render {
@@ -118,6 +119,7 @@ class Renderer {
     std::uint64_t resolvedBytes = 0;
     std::uint64_t textureBytes = 0;  // the textures' GPU copies, with their smaller versions
     std::uint64_t meshBytes = 0;     // the meshes' GPU copies
+    std::uint32_t meshes = 0;        // how many meshes have one
     std::uint64_t gpuBytes = 0;      // all the GPU memory the app has in use
   };
 
@@ -134,15 +136,40 @@ class Renderer {
   // also counts the frame's work into it, and with `times`, times its stages.
   void drawAndWait(const Scene& scene, const Overlay& overlay = {}, Work* work = nullptr, StageTimes* times = nullptr);
 
+  // Asks for a mesh to be copied to the GPU before it's drawn: the next frame recorded copies what
+  // was asked, in the order asked, until it has copied kUploadBytes (or one mesh, whatever its
+  // size); the rest waits to be asked again. A mesh drawn is copied in the frame that draws it.
+  void prepare(const std::shared_ptr<const Mesh>& mesh);
+  // Whether a mesh's copy is on the GPU.
+  bool ready(const std::shared_ptr<const Mesh>& mesh) const;
+  // A frame copies asked-for meshes until what it has copied, the meshes it draws included, reaches
+  // this many bytes.
+  static constexpr std::uint64_t kUploadBytes = 2u << 20;
+  // Seconds a mesh's copy stays on the GPU once it's neither drawn nor asked for.
+  static constexpr double kKeepSeconds = 3.0;
+
+  // What the last frame recorded copied to the GPU for meshes, and the buffers it made and freed
+  // for them: each takes the CPU a moment, so many in one frame hold that frame up.
+  struct Uploads {
+    std::uint32_t meshes = 0;
+    std::uint64_t bytes = 0;
+    std::uint32_t buffersMade = 0;
+    std::uint32_t buffersFreed = 0;
+  };
+  const Uploads& uploads() const { return uploads_; }
+
  private:
-  // A mesh's copy on the GPU, kept while the mesh exists.
+  // A mesh's copy on the GPU, in one buffer: its vertices, then its influences if it bends and its
+  // colors if it has its own, then its indices. A mesh that doesn't bend reads zeros_, and one
+  // without colors white_. It's kept while the mesh exists and has been drawn or asked for within
+  // kKeepSeconds.
   struct GpuMesh {
     std::weak_ptr<const Mesh> mesh;
-    GpuBuffer vertices;
-    GpuBuffer influences;  // zeros for a mesh that doesn't bend
-    GpuBuffer colors;      // white for a mesh without its own
-    GpuBuffer indices;
+    GpuBuffer buffer;
+    VkDeviceSize influences = 0, colors = 0, indices = 0;  // where each starts in the buffer
+    bool bends = false, colored = false;
     std::uint32_t indexCount = 0;
+    double used = 0.0;  // when it was last drawn or asked for, in seconds_
   };
   // A texture's copy on the GPU, with its smaller versions for distant surfaces.
   struct GpuTexture {
@@ -163,6 +190,7 @@ class Renderer {
     GpuImage image;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
+    bool mesh = false;  // a mesh's copy
   };
 
   void createTargets();
@@ -177,6 +205,9 @@ class Renderer {
   enum class PipelineKind { Lit, LitCutout, Sky, Shadow, ShadowCutout };
   VkPipeline createPipeline(std::span<const std::uint32_t> spirv, VkPipelineLayout layout, PipelineKind kind);
   GpuMesh upload(const Mesh& mesh);
+  void retireMesh(GpuMesh& copy);
+  // Grows `buffer` to hold `vertices` of `stride` bytes, every byte `fill`.
+  void holdDefaults(GpuBuffer& buffer, std::size_t vertices, std::size_t stride, int fill);
   GpuImage upload(VkCommandBuffer commands, const Texture& texture);
   const GpuMesh& gpuMesh(const std::shared_ptr<const Mesh>& mesh);
   const GpuTexture& gpuTexture(VkCommandBuffer commands, const std::shared_ptr<const Texture>& texture);
@@ -232,10 +263,16 @@ class Renderer {
   std::shared_ptr<const Mesh> cube_;
   std::shared_ptr<const Material> plain_;  // for models without a material: white and smooth
   std::unordered_map<const Mesh*, GpuMesh> meshes_;
+  GpuBuffer zeros_;  // influences for meshes that don't bend
+  GpuBuffer white_;  // colors for meshes without their own
+  // Meshes asked for since the last frame, in the order asked.
+  std::vector<std::shared_ptr<const Mesh>> asked_;
+  std::unordered_set<const Mesh*> askedSet_;
   std::unordered_map<const Texture*, GpuTexture> textures_;
   std::unordered_map<const Material*, GpuMaterial> materials_;
   std::vector<Retired> retired_;
   std::uint64_t recordings_ = 0;
+  Uploads uploads_;
   std::array<GpuBuffer, kFramesInFlight> instances_;
 
   // Counting a frame's work: the frame record() counts into, while capture() asks for it, and a

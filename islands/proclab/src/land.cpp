@@ -56,12 +56,20 @@ glm::vec3 noise(glm::vec2 p, std::uint32_t seed) {
 // Each octave is turned a little from the last, so their grids never line up.
 glm::vec2 turn(glm::vec2 p) { return {0.8f * p.x - 0.6f * p.y, 0.6f * p.x + 0.8f * p.y}; }
 
+// How much of an octave whose hills are `wave` apart shows in samples `cell` apart, both in the
+// noise's units: all of it down to four samples a hill, none from two, as samples any sparser would
+// land on its hills by chance. A cell of 0 shows every octave.
+float shown(float wave, float cell) { return cell > 0.0f ? std::clamp((wave / cell - 2.0f) * 0.5f, 0.0f, 1.0f) : 1.0f; }
+
 // Octaves of noise, each twice as fine and half as tall as the last: rolling land, about -1 to 1.
-float layered(glm::vec2 p, int octaves, std::uint32_t seed) {
-  float sum = 0.0f, amplitude = 0.5f;
+float layered(glm::vec2 p, int octaves, std::uint32_t seed, float cell = 0.0f) {
+  float sum = 0.0f, amplitude = 0.5f, wave = 1.0f;
   for (int i = 0; i < octaves; ++i) {
-    sum += amplitude * noise(p, seed + static_cast<std::uint32_t>(i)).x;
+    float share = shown(wave, cell);
+    if (share <= 0.0f) break;
+    sum += amplitude * share * noise(p, seed + static_cast<std::uint32_t>(i)).x;
     amplitude *= 0.5f;
+    wave *= 0.5f;
     p = turn(p) * 2.0f;
   }
   return sum * 2.0f;
@@ -70,14 +78,17 @@ float layered(glm::vec2 p, int octaves, std::uint32_t seed) {
 // Octaves of noise where each finer one is damped wherever the coarser ones are already steep, so
 // slopes run smooth and long and the fine detail gathers in valleys and on ridges, as if worn down
 // by water (Íñigo Quílez's "eroded" terrain). About -1 to 1.
-float eroded(glm::vec2 p, int octaves, std::uint32_t seed) {
-  float sum = 0.0f, amplitude = 0.5f;
+float eroded(glm::vec2 p, int octaves, std::uint32_t seed, float cell = 0.0f) {
+  float sum = 0.0f, amplitude = 0.5f, wave = 1.0f;
   glm::vec2 slope(0.0f);
   for (int i = 0; i < octaves; ++i) {
-    glm::vec3 n = noise(p, seed + static_cast<std::uint32_t>(i));
+    float share = shown(wave, cell);
+    if (share <= 0.0f) break;
+    glm::vec3 n = noise(p, seed + static_cast<std::uint32_t>(i)) * share;
     slope += glm::vec2(n.y, n.z);
     sum += amplitude * n.x / (1.0f + glm::dot(slope, slope));
     amplitude *= 0.5f;
+    wave *= 0.5f;
     p = turn(p) * 2.0f;
   }
   return sum * 2.0f;
@@ -86,14 +97,17 @@ float eroded(glm::vec2 p, int octaves, std::uint32_t seed) {
 // Octaves of sharp crests: each the noise's zero line turned into a ridge, and each finer octave
 // stronger where the coarser crests already stand, so ridges branch off ridges and the valleys
 // between stay smooth (Musgrave's ridged multifractal). About 0 to 1.
-float ridged(glm::vec2 p, int octaves, std::uint32_t seed) {
-  float sum = 0.0f, amplitude = 0.5f, weight = 1.0f;
+float ridged(glm::vec2 p, int octaves, std::uint32_t seed, float cell = 0.0f) {
+  float sum = 0.0f, amplitude = 0.5f, weight = 1.0f, wave = 1.0f;
   for (int i = 0; i < octaves; ++i) {
+    float share = shown(wave, cell);
+    if (share <= 0.0f) break;
     float ridge = 1.0f - std::min(std::abs(noise(p, seed + static_cast<std::uint32_t>(i)).x) * 1.5f, 1.0f);
     ridge *= ridge * weight;
     weight = std::clamp(ridge * 2.0f, 0.0f, 1.0f);
-    sum += amplitude * ridge;
+    sum += amplitude * share * ridge;
     amplitude *= 0.5f;
+    wave *= 0.5f;
     p = turn(p) * 2.0f;
   }
   return sum;
@@ -104,19 +118,20 @@ constexpr std::uint32_t kWarp = 101, kRange = 211, kMountains = 307, kCrests = 3
 
 }  // namespace
 
-float Terrain::height(float x, float z) const {
+float Terrain::height(float x, float z, float cell) const {
   glm::vec2 p(x, z);
+  if (!cutDetail_) cell = 0.0f;
   // The land is bent a little first, so nothing in it runs straight.
-  glm::vec2 bend(layered(p / 4000.0f, 3, seed_ + kWarp), layered(p / 4000.0f + 17.3f, 3, seed_ + kWarp));
+  glm::vec2 bend(layered(p / 4000.0f, 3, seed_ + kWarp, cell / 4000.0f), layered(p / 4000.0f + 17.3f, 3, seed_ + kWarp, cell / 4000.0f));
   p += bend * 500.0f;
   // Where the mountains stand: ranges ten to twenty kilometers across, with lowland between.
-  float range = smoothstep(-0.2f, 0.5f, layered(p / 14000.0f, 3, seed_ + kRange));
+  float range = smoothstep(-0.2f, 0.5f, layered(p / 14000.0f, 3, seed_ + kRange, cell / 14000.0f));
   // Each range is a broad, worn massif with sharp crests on it, the crests tallest where the
   // massif is.
-  float massif = std::max(eroded(p / 6000.0f, 8, seed_ + kMountains) * 0.5f + 0.5f, 0.0f);
-  float crests = ridged(p / 2500.0f, 7, seed_ + kCrests);
+  float massif = std::max(eroded(p / 6000.0f, 8, seed_ + kMountains, cell / 6000.0f) * 0.5f + 0.5f, 0.0f);
+  float crests = ridged(p / 2500.0f, 7, seed_ + kCrests, cell / 2500.0f);
   float mountains = range * (std::pow(massif, 1.5f) * 2400.0f + crests * massif * 1400.0f);
-  float hills = layered(p / 1800.0f, 6, seed_ + kHills) * 70.0f;
+  float hills = layered(p / 1800.0f, 6, seed_ + kHills, cell / 1800.0f) * 70.0f;
   return 150.0f + hills + mountains;
 }
 
@@ -201,7 +216,7 @@ std::shared_ptr<const Tile> Tile::make(const Terrain& terrain, TileKey key) {
   std::array<float, kRing * kRing> heights;
   for (int j = 0; j < kRing; ++j) {
     for (int i = 0; i < kRing; ++i) {
-      heights[j * kRing + i] = terrain.height(corner.x + static_cast<float>(i - 1) * cell, corner.y + static_cast<float>(j - 1) * cell);
+      heights[j * kRing + i] = terrain.height(corner.x + static_cast<float>(i - 1) * cell, corner.y + static_cast<float>(j - 1) * cell, cell);
     }
   }
   auto at = [&](int i, int j) { return heights[(j + 1) * kRing + (i + 1)]; };

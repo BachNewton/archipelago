@@ -247,12 +247,9 @@ Renderer::~Renderer() {
   destroyTargets();
   for (GpuBuffer& buffer : instances_) destroyBuffer(gpu_, buffer);
   for (GpuBuffer& buffer : frameData_) destroyBuffer(gpu_, buffer);
-  for (auto& [key, mesh] : meshes_) {
-    destroyBuffer(gpu_, mesh.vertices);
-    destroyBuffer(gpu_, mesh.influences);
-    destroyBuffer(gpu_, mesh.colors);
-    destroyBuffer(gpu_, mesh.indices);
-  }
+  for (auto& [key, mesh] : meshes_) destroyBuffer(gpu_, mesh.buffer);
+  destroyBuffer(gpu_, zeros_);
+  destroyBuffer(gpu_, white_);
   for (GpuBuffer& buffer : poses_) destroyBuffer(gpu_, buffer);
   for (auto& [key, texture] : textures_) destroyImage(gpu_, texture.image);
   for (Retired& old : retired_) {
@@ -688,33 +685,47 @@ VkPipeline Renderer::createPipeline(std::span<const std::uint32_t> spirv, VkPipe
 
 Renderer::GpuMesh Renderer::upload(const Mesh& mesh) {
   GpuMesh copy;
-  VkDeviceSize vertexBytes = std::max<std::size_t>(mesh.vertices.size(), 1) * sizeof(Vertex);
-  VkDeviceSize indexBytes = std::max<std::size_t>(mesh.indices.size(), 1) * sizeof(std::uint32_t);
-  copy.vertices = createBuffer(gpu_, vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-  VkDeviceSize influenceBytes = std::max<std::size_t>(mesh.vertices.size(), 1) * sizeof(Influence);
-  copy.influences = createBuffer(gpu_, influenceBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-  if (mesh.influences.size() == mesh.vertices.size() && !mesh.influences.empty()) {
-    std::memcpy(copy.influences.mapped, mesh.influences.data(), mesh.influences.size() * sizeof(Influence));
-  } else {
-    std::memset(copy.influences.mapped, 0, influenceBytes);
-  }
-  flush(gpu_, copy.influences);
-  VkDeviceSize colorBytes = std::max<std::size_t>(mesh.vertices.size(), 1) * sizeof(glm::u8vec4);
-  copy.colors = createBuffer(gpu_, colorBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-  if (mesh.colors.size() == mesh.vertices.size() && !mesh.colors.empty()) {
-    std::memcpy(copy.colors.mapped, mesh.colors.data(), mesh.colors.size() * sizeof(glm::u8vec4));
-  } else {
-    std::memset(copy.colors.mapped, 255, colorBytes);
-  }
-  flush(gpu_, copy.colors);
-  copy.indices = createBuffer(gpu_, indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-  if (!mesh.vertices.empty()) std::memcpy(copy.vertices.mapped, mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex));
-  if (!mesh.indices.empty()) std::memcpy(copy.indices.mapped, mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t));
-  flush(gpu_, copy.vertices);
-  flush(gpu_, copy.indices);
+  std::size_t vertices = mesh.vertices.size();
+  copy.bends = !mesh.influences.empty() && mesh.influences.size() == vertices;
+  copy.colored = !mesh.colors.empty() && mesh.colors.size() == vertices;
+  // Each part starts on a 16-byte boundary, enough for any part's reads.
+  auto aligned = [](VkDeviceSize bytes) { return (bytes + 15) & ~VkDeviceSize{15}; };
+  VkDeviceSize bytes = aligned(vertices * sizeof(Vertex));
+  copy.influences = bytes;
+  if (copy.bends) bytes += aligned(vertices * sizeof(Influence));
+  copy.colors = bytes;
+  if (copy.colored) bytes += aligned(vertices * sizeof(glm::u8vec4));
+  copy.indices = bytes;
+  bytes += std::max<std::size_t>(mesh.indices.size(), 1) * sizeof(std::uint32_t);
+  copy.buffer = createBuffer(gpu_, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  auto* into = static_cast<std::byte*>(copy.buffer.mapped);
+  if (vertices) std::memcpy(into, mesh.vertices.data(), vertices * sizeof(Vertex));
+  if (copy.bends) std::memcpy(into + copy.influences, mesh.influences.data(), vertices * sizeof(Influence));
+  if (copy.colored) std::memcpy(into + copy.colors, mesh.colors.data(), vertices * sizeof(glm::u8vec4));
+  if (!mesh.indices.empty()) std::memcpy(into + copy.indices, mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t));
+  flush(gpu_, copy.buffer);
   copy.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
+  if (!copy.bends) holdDefaults(zeros_, vertices, sizeof(Influence), 0);
+  if (!copy.colored) holdDefaults(white_, vertices, sizeof(glm::u8vec4), 255);
+  uploads_.meshes += 1;
+  uploads_.bytes += bytes;
+  uploads_.buffersMade += 1;
   return copy;
 }
+
+void Renderer::holdDefaults(GpuBuffer& buffer, std::size_t vertices, std::size_t stride, int fill) {
+  VkDeviceSize needed = std::max<std::size_t>(vertices, 1) * stride;
+  if (buffer.size >= needed) return;
+  // Frames in flight may still read the old one.
+  if (buffer.buffer) retire({recordings_, {buffer}});
+  buffer = createBuffer(gpu_, std::max(needed, VkDeviceSize{4096} * stride), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+  std::memset(buffer.mapped, fill, buffer.size);
+  flush(gpu_, buffer);
+}
+
+void Renderer::retireMesh(GpuMesh& copy) { retire({recordings_, {copy.buffer}, {}, VK_NULL_HANDLE, VK_NULL_HANDLE, true}); }
 
 // Records copying a texture to the GPU into `commands`, then making its smaller versions from it,
 // each half the size of the one before. The copy's staging buffer is retired with this recording.
@@ -781,11 +792,19 @@ GpuImage Renderer::upload(VkCommandBuffer commands, const Texture& texture) {
   return image;
 }
 
+namespace {
+
+// Whether a mesh's copy is of this mesh, not of one gone from the same address.
+bool sameMesh(const std::weak_ptr<const Mesh>& copied, const std::shared_ptr<const Mesh>& mesh) {
+  return !copied.owner_before(mesh) && !mesh.owner_before(copied) && !copied.expired();
+}
+
+}  // namespace
+
 const Renderer::GpuMesh& Renderer::gpuMesh(const std::shared_ptr<const Mesh>& mesh) {
   auto found = meshes_.find(mesh.get());
-  // A mesh at the same address as one that's gone is a different mesh.
-  if (found != meshes_.end() && found->second.mesh.lock() != mesh) {
-    retire({recordings_, {found->second.vertices, found->second.influences, found->second.colors, found->second.indices}});
+  if (found != meshes_.end() && !sameMesh(found->second.mesh, mesh)) {
+    retireMesh(found->second);
     meshes_.erase(found);
     found = meshes_.end();
   }
@@ -794,7 +813,23 @@ const Renderer::GpuMesh& Renderer::gpuMesh(const std::shared_ptr<const Mesh>& me
     copy.mesh = mesh;
     found = meshes_.emplace(mesh.get(), std::move(copy)).first;
   }
+  found->second.used = seconds_;
   return found->second;
+}
+
+void Renderer::prepare(const std::shared_ptr<const Mesh>& mesh) {
+  if (!mesh || mode_ == Mode::InterfaceOnly) return;
+  auto found = meshes_.find(mesh.get());
+  if (found != meshes_.end() && sameMesh(found->second.mesh, mesh)) {
+    found->second.used = seconds_;
+    return;
+  }
+  if (askedSet_.insert(mesh.get()).second) asked_.push_back(mesh);
+}
+
+bool Renderer::ready(const std::shared_ptr<const Mesh>& mesh) const {
+  auto found = meshes_.find(mesh.get());
+  return found != meshes_.end() && sameMesh(found->second.mesh, mesh);
 }
 
 const Renderer::GpuTexture& Renderer::gpuTexture(VkCommandBuffer commands, const std::shared_ptr<const Texture>& texture) {
@@ -874,6 +909,7 @@ const Renderer::GpuMaterial& Renderer::gpuMaterial(VkCommandBuffer commands, con
 void Renderer::retire(Retired resources) { retired_.push_back(std::move(resources)); }
 
 void Renderer::release(Retired& resources) {
+  if (resources.mesh) uploads_.buffersFreed += static_cast<std::uint32_t>(resources.buffers.size());
   for (GpuBuffer& buffer : resources.buffers) destroyBuffer(gpu_, buffer);
   destroyImage(gpu_, resources.image);
   if (resources.set) vkFreeDescriptorSets(gpu_.device(), resources.pool, 1, &resources.set);
@@ -887,9 +923,11 @@ void Renderer::retireUnused() {
     retire({recordings_, {}, {}, entry.second.pool, entry.second.set});
     return true;
   });
+  // A mesh neither drawn nor asked for in a while gives up its copy too, so GPU memory follows what's
+  // drawn; it's copied again when it's next wanted.
   std::erase_if(meshes_, [&](auto& entry) {
-    if (!entry.second.mesh.expired()) return false;
-    retire({recordings_, {entry.second.vertices, entry.second.influences, entry.second.colors, entry.second.indices}});
+    if (!entry.second.mesh.expired() && seconds_ - entry.second.used <= kKeepSeconds) return false;
+    retireMesh(entry.second);
     return true;
   });
   std::erase_if(textures_, [&](auto& entry) {
@@ -897,8 +935,12 @@ void Renderer::retireUnused() {
     retire({recordings_, {}, entry.second.image});
     return true;
   });
+  // Meshes' copies are freed a few at a time, so a world's worth gone at once doesn't hold up a frame.
+  constexpr std::uint32_t kMeshesFreed = 64;
+  std::uint32_t meshesFreed = 0;
   std::erase_if(retired_, [&](Retired& old) {
     if (recordings_ - old.at <= kFramesInFlight) return false;
+    if (old.mesh && meshesFreed++ >= kMeshesFreed) return false;
     release(old);
     return true;
   });
@@ -938,6 +980,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     return;
   }
   ++recordings_;
+  uploads_ = {};
   retireUnused();
   // Counting this frame's work: each pass's shader runs are a query of their own.
   Work* work = counting_;
@@ -1006,6 +1049,17 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
       instanceList.push_back(instanceOf(models[i]->transform, models[i]->color, models[i]->surface, poseOffset(models[i]->pose)));
     }
   }
+  // Then the meshes asked for, as many as the frame's copying allows after what it draws, and always
+  // one, so they're never held back for long by new meshes drawn every frame.
+  std::size_t copied = 0;
+  for (const std::shared_ptr<const Mesh>& mesh : asked_) {
+    if (ready(mesh)) continue;
+    if (copied > 0 && uploads_.bytes >= kUploadBytes) break;
+    gpuMesh(mesh);
+    ++copied;
+  }
+  asked_.clear();
+  askedSet_.clear();
 
   // Draws every batch with `pipeline`, or `cutoutPipeline` for those whose material is cut out.
   auto drawBatches = [&](VkPipeline pipeline, VkPipeline cutoutPipeline, VkDescriptorSet frameSet, const GpuBuffer& instances,
@@ -1030,10 +1084,12 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
       vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &batch.material, 0, nullptr);
       vkCmdPushConstants(commands, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(MaterialConstants),
                          &batch.constants);
-      VkBuffer vertexBuffers[] = {batch.mesh->vertices.buffer, instances.buffer, batch.mesh->influences.buffer, batch.mesh->colors.buffer};
-      VkDeviceSize offsets[] = {0, 0, 0, 0};
+      const GpuMesh& mesh = *batch.mesh;
+      VkBuffer vertexBuffers[] = {mesh.buffer.buffer, instances.buffer, mesh.bends ? mesh.buffer.buffer : zeros_.buffer,
+                                  mesh.colored ? mesh.buffer.buffer : white_.buffer};
+      VkDeviceSize offsets[] = {0, 0, mesh.bends ? mesh.influences : 0, mesh.colored ? mesh.colors : 0};
       vkCmdBindVertexBuffers(commands, 0, 4, vertexBuffers, offsets);
-      vkCmdBindIndexBuffer(commands, batch.mesh->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+      vkCmdBindIndexBuffer(commands, mesh.buffer.buffer, mesh.indices, VK_INDEX_TYPE_UINT32);
       vkCmdDrawIndexed(commands, batch.mesh->indexCount, batch.count, 0, 0, batch.first);
     }
     endPass(pass);
@@ -1388,7 +1444,9 @@ void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay, Work* wor
   work->drawnBytes = pixels * work->samples * (8 + 4);
   work->resolvedBytes = samples_ == VK_SAMPLE_COUNT_1_BIT ? 0 : pixels * 8;
   for (const auto& [key, texture] : textures_) work->textureBytes += texture.bytes;
-  for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.vertices.size + mesh.influences.size + mesh.colors.size + mesh.indices.size;
+  for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.buffer.size;
+  work->meshBytes += zeros_.size + white_.size;
+  work->meshes = static_cast<std::uint32_t>(meshes_.size());
   VmaTotalStatistics statistics;
   vmaCalculateStatistics(gpu_.allocator(), &statistics);
   work->gpuBytes = statistics.total.statistics.allocationBytes;

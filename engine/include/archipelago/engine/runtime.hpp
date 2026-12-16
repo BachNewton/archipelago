@@ -50,6 +50,10 @@ struct HeadlessOptions {
   // triangles and shader runs for each pass, GPU memory, and physics bodies. The same frame counts
   // the same every run, however busy the machine is, so versions can be compared without timing.
   bool countWork = false;
+  // Runs the island as it runs in play rather than waiting for its background work (see
+  // IslandContext::realTime), drawing every simulated frame, so `countWork` also counts what the
+  // frames copy to the GPU as the island's work lands.
+  bool realTime = false;
   // When above zero, records this many seconds to a video at `output` instead of one picture,
   // starting after the simulated frames, at this many frames a second.
   double recordSeconds = 0.0;

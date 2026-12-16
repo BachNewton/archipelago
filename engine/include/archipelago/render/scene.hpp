@@ -39,8 +39,9 @@ struct Camera {
 enum class Surface : std::uint8_t { Plain, Checkered, Glowing, Rock };
 
 // A shape made of triangles, in its own space. One Mesh is shared by everything drawn with it:
-// the renderer keeps its copy on the GPU for as long as the Mesh exists, so make it once, not
-// every frame.
+// the renderer copies it to the GPU when it's first drawn (or prepared, see IslandContext::prepare)
+// and keeps the copy while the Mesh exists and is drawn, giving it up a few seconds after it was
+// last drawn, so make it once, not every frame.
 struct Mesh {
   struct Vertex {
     glm::vec3 position;

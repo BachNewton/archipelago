@@ -7,6 +7,7 @@
 #include <archipelago/physics/world.hpp>
 #include <archipelago/render/scene.hpp>
 
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -15,9 +16,16 @@ namespace archipelago {
 // What an island gets from the engine while it runs: everything an app gets, and its world.
 class IslandContext : public AppContext {
  public:
+  // How prepare() and ready() reach the renderer.
+  struct Meshes {
+    std::function<void(const std::shared_ptr<const render::Mesh>&)> prepare;
+    std::function<bool(const std::shared_ptr<const render::Mesh>&)> ready;
+  };
+
   IslandContext(AppContext app, physics::World& physics, DebugOptions& debug, Tuning& tuning, const Cargo& cargo,
-                bool realTime = true)
-      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning), cargo_(cargo), realTime_(realTime) {}
+                bool realTime = true, Meshes meshes = {})
+      : AppContext(std::move(app)), physics_(physics), debug_(debug), tuning_(tuning), cargo_(cargo), realTime_(realTime),
+        meshes_(std::move(meshes)) {}
 
   physics::World& physics() { return physics_; }
   DebugOptions& debug() { return debug_; }
@@ -29,12 +37,25 @@ class IslandContext : public AppContext {
   // how fast the machine happens to be, and a recording isn't what a player would see.
   bool realTime() const { return realTime_; }
 
+  // A mesh is copied to the GPU in the first frame that draws it, a moment's work on the CPU for
+  // each, so many new ones in one frame, such as the pieces of a world streamed in, would hold that
+  // frame up. An island bringing in many prepares them instead, and draws each once it's ready,
+  // showing what it showed until then: a frame copies only so many prepared meshes. An ask lasts
+  // one frame, so ask each frame for what's still wanted. When frames don't keep pace with the clock
+  // (realTime()), every mesh is ready at once, copied in the frame that draws it, so a headless
+  // picture or recording shows it from its first frame.
+  void prepare(const std::shared_ptr<const render::Mesh>& mesh) {
+    if (realTime_ && meshes_.prepare) meshes_.prepare(mesh);
+  }
+  bool ready(const std::shared_ptr<const render::Mesh>& mesh) const { return !realTime_ || !meshes_.ready || meshes_.ready(mesh); }
+
  private:
   physics::World& physics_;
   DebugOptions& debug_;
   Tuning& tuning_;
   const Cargo& cargo_;
   bool realTime_;
+  Meshes meshes_;
 };
 
 class Island {

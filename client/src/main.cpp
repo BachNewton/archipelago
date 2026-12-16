@@ -73,7 +73,8 @@ that island directly.
   --time <n>            headless: then time n more frames and report their frame times
   --stats               headless: draw the stats overlay
   --debug-menu          headless: draw the debug menu, open
-  --work                headless: report the pictured frame's work, counted rather than timed
+  --work                headless: report the pictured frame's work, counted rather than timed, and the run's copying to the GPU
+  --real-time           headless: run as in play, not waiting for the island's background work, drawing every frame
   --record <seconds>    headless: record a video of this long to --out (an .mp4; needs ffmpeg on the PATH)
   --fps <n>             headless: the video's frames a second (default 24)
   --script <file>       headless: play input from this file, timed from the start (see input_script.hpp)
@@ -153,6 +154,8 @@ std::optional<Arguments> parse(int argc, char** argv) {
       arguments.headlessOptions.showDebugMenu = true;
     } else if (arg == "--work") {
       arguments.headlessOptions.countWork = true;
+    } else if (arg == "--real-time") {
+      arguments.headlessOptions.realTime = true;
     } else if (arg == "--record") {
       arguments.headlessOptions.recordSeconds = parseInt(value(), "--record");
     } else if (arg == "--fps") {
