@@ -132,7 +132,7 @@ struct HullsShape::Impl {
 struct World::Impl {
   JoltRuntime runtime;  // first, so Jolt is set up before the members below and torn down after
   JPH::TempAllocatorImpl tempAllocator{kTempMemoryBytes};
-  JPH::JobSystemThreadPool jobs{JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, workerThreads()};
+  JPH::JobSystemThreadPool jobs;
   BroadPhaseLayerMap broadPhaseLayers;
   ObjectVsBroadPhase objectVsBroadPhase;
   ObjectPairs objectPairs;
@@ -140,12 +140,13 @@ struct World::Impl {
   std::unordered_map<std::uint32_t, Pose> previous;  // every body's pose before the latest step
   float blend = 1.0f;
 
-  Impl() {
+  explicit Impl(Threads threads)
+      : jobs(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, threads == Threads::Workers ? workerThreads() : 0) {
     system.Init(kMaxBodies, 0, kMaxBodyPairs, kMaxContactConstraints, broadPhaseLayers, objectVsBroadPhase, objectPairs);
   }
 };
 
-World::World() : impl_(std::make_unique<Impl>()) {}
+World::World(Threads threads) : impl_(std::make_unique<Impl>(threads)) {}
 World::~World() = default;
 
 Body World::addBox(const BoxDesc& box) {

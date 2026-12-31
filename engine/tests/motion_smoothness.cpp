@@ -24,7 +24,7 @@ struct Result {
 // Simulates `seconds` of display at `refreshHz`, with the frame clock wobbling by up to
 // `wobbleMs`, drawing either the blended pose or the latest step's pose.
 Result run(float stepHz, float refreshHz, float wobbleMs, bool blend, bool smooth) {
-  physics::World world;
+  physics::World world(physics::World::Threads::Caller);
   world.setGravity(glm::vec3(0.0f));
   physics::Body box = world.addBox({.linearVelocity = {10.0f, 0.0f, 0.0f}});
 

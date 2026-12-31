@@ -82,7 +82,15 @@ class World {
     std::uint32_t awake = 0;
   };
 
-  World();
+  // Where a world's steps are worked out. The result is the same either way.
+  enum class Threads : std::uint8_t {
+    Workers,  // on this thread with a worker on every other core
+    Caller,   // on this thread alone: for stepping a small world as fast as it goes. Steps taken much
+              // faster than real time leave work queued for workers a busy machine hasn't run, and a
+              // full queue stops a debug build.
+  };
+
+  explicit World(Threads threads = Threads::Workers);
   ~World();
   World(const World&) = delete;
   World& operator=(const World&) = delete;
