@@ -3,7 +3,8 @@
 # it the shader compiler, the validation layer and what those are built from. A different list needs a
 # folder of its own because vcpkg removes from a folder whatever the list it's installing leaves out,
 # even while another build is using it. Builds of the same list can configure at once: vcpkg locks
-# the folder while it installs.
+# the folder while it installs. Whoever changes vcpkg.json deletes the old list's folder, once no
+# worktree has that list and nothing is building: vcpkg's own cache puts one back in seconds.
 #
 # Included before project(), which is where vcpkg installs.
 file(SHA256 "${CMAKE_SOURCE_DIR}/vcpkg.json" dependencies)
@@ -27,3 +28,9 @@ if(DEFINED CACHE{VCPKG_INSTALLED_DIR} AND NOT "$CACHE{VCPKG_INSTALLED_DIR}" STRE
   endforeach()
 endif()
 set(VCPKG_INSTALLED_DIR "${dependencies}" CACHE PATH "Where vcpkg installs the libraries" FORCE)
+
+# vcpkg clears each library's sources, compile leftovers and staged files as it finishes with it,
+# which would otherwise pile up to some 20 GB in vcpkg's own folder. The logs stay, a failed
+# library's included.
+set(VCPKG_INSTALL_OPTIONS --clean-buildtrees-after-build --clean-packages-after-build
+    CACHE STRING "Options for vcpkg's install" FORCE)
