@@ -70,13 +70,13 @@ struct SkyPushConstants {
 
 // Matches MaterialConstants in the lit shader: what a material says beyond its pictures.
 struct MaterialConstants {
-  glm::vec4 surface;   // x: roughness; y: metalness; z: height, meters
+  glm::vec4 surface;   // x: roughness; y: metalness; z: height, meters; w: how far it soaks up water
   glm::vec4 settings;  // x: 1 when cut out; y: 1 with a normal map; z: uv units the pictures repeat over; w: 1 when varied
   glm::vec4 overlay;   // xy: the overlay's corner in uv; z: its size, 0 for none; w: its relief, meters
 };
 
 MaterialConstants constantsOf(const Material& material) {
-  return {glm::vec4(material.roughness, material.metalness, material.height, 0.0f),
+  return {glm::vec4(material.roughness, material.metalness, material.height, material.soak),
           glm::vec4(material.cutout ? 1.0f : 0.0f, material.normal ? 1.0f : 0.0f, material.pictureSize, material.varied ? 1.0f : 0.0f),
           glm::vec4(material.overlayCorner, material.overlay ? material.overlaySize : 0.0f, material.overlayRelief)};
 }
@@ -216,6 +216,7 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   finish_ = std::make_unique<Finish>(gpu_, colorFormat_, atmosphere_->lighting());
   createFrameData();
   water_ = std::make_unique<WaterRenderer>(gpu_, frameLayout_, WaterRenderer::Target{hdrFormat_, depthFormat_, samples_});
+  water_->shore().attach(frameSets_);
   createMaterials();
   createLitPipelines(shaderCode("lit"));
   createSkyPipeline(shaderCode("sky"));
@@ -345,6 +346,8 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
     water_->reloadShader(spirv);
   } else if (name == "waves") {
     water_->reloadWaves(spirv);
+  } else if (name == "shore") {
+    water_->shore().reloadShader(spirv);
   }
 }
 
@@ -358,15 +361,22 @@ void Renderer::createFrameData() {
       {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      // The shore's (Shore::kFirstBinding): its data, then its five pictures.
+      {7, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {8, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {9, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {10, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {11, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {12, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
   };
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 7;
+  layoutInfo.bindingCount = 7 + Shore::kBindings;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &frameLayout_), "Creating the frame data layout");
 
   VkDescriptorPoolSize poolSizes[] = {
-      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight},
-      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 4},
+      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight * 2},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * (4 + Shore::kBindings - 1)},
       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight * 2},
   };
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -1210,6 +1220,8 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     beginPass(1);
     water_->prepare(commands, frame, *scene.water, scene.camera.position, [this](GpuBuffer buffer) { retire({recordings_, {buffer}}); });
     endPass(1);
+  } else {
+    water_->shore().rest(frame);
   }
   stamp(2);
 

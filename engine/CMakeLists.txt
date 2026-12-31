@@ -25,6 +25,7 @@ add_library(archipelago_engine STATIC
   src/render/water.cpp
   src/render/resources.cpp
   src/render/shader_code.cpp
+  src/render/shore.cpp
   src/runtime/app_runtime.cpp
   src/runtime/cargo_loader.cpp
   src/runtime/headless.cpp
@@ -82,7 +83,7 @@ else()
 endif()
 target_compile_definitions(archipelago_engine PRIVATE ARCHIPELAGO_VALIDATION_LAYER_DIR="${validation_layer_dir}")
 
-archipelago_add_shaders(archipelago_engine shaders/lit.slang shaders/sky.slang shaders/ui.slang shaders/atmosphere.slang shaders/finish.slang shaders/water.slang shaders/waves.slang)
+archipelago_add_shaders(archipelago_engine shaders/lit.slang shaders/sky.slang shaders/ui.slang shaders/atmosphere.slang shaders/finish.slang shaders/water.slang shaders/waves.slang shaders/shore.slang)
 archipelago_embed_files(archipelago_engine archipelago::fonts fonts/JetBrainsMono-Regular.ttf fonts/JetBrainsMono-Bold.ttf)
 archipelago_warnings(archipelago_engine)
 

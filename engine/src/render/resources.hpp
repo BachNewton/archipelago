@@ -24,7 +24,8 @@ GpuImage createImage(Gpu& gpu, VkFormat format, VkExtent2D size, VkSampleCountFl
                      VkImageAspectFlags aspect);
 void destroyImage(Gpu& gpu, GpuImage& image);
 
-// A buffer the CPU can write (or, with HOST_ACCESS_RANDOM, read), mapped for its whole life.
+// A buffer the CPU can write (or, with HOST_ACCESS_RANDOM, read), mapped for its whole life; with no
+// host access (0), one only the GPU reads and writes, never mapped.
 GpuBuffer createBuffer(Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags hostAccess);
 void destroyBuffer(Gpu& gpu, GpuBuffer& buffer);
 

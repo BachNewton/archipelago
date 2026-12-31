@@ -45,6 +45,8 @@ class Gpu {
   // Whether the GPU can count how often each shader runs (pipeline statistics queries).
   // Whether a fragment shader can give blending two outputs, as water uses.
   bool dualSourceBlending() const { return dualSourceBlending_; }
+  // Whether it can draw only the edges of triangles.
+  bool wireframe() const { return wireframe_; }
   bool countsShaderRuns() const { return countsShaderRuns_; }
   std::uint32_t validationErrors() const { return validationErrors_.load(); }
 
@@ -68,6 +70,7 @@ class Gpu {
   float anisotropy_ = 1.0f;
   bool countsShaderRuns_ = false;
   bool dualSourceBlending_ = false;
+  bool wireframe_ = false;
   std::atomic<std::uint32_t> validationErrors_{0};
 };
 

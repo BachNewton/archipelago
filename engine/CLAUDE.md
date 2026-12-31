@@ -94,8 +94,10 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   spectrum of wind waves for the wind and the fetch, the open water it has crossed (JONSWAP, with
   Donelan and Banner's spread of directions), turned by inverse Fourier transforms into three
   repeating patches of unrelated sizes, so no repeat lines up from any height, their points
-  moving sideways toward the crests to sharpen them and, for the main waves, along the wind by
-  their height, so a crest's front is steeper than its back, held back short of folding the surface over
+  moving sideways toward the crests as far as they move up and down, which sharpens them, and, for
+  main waves driven hard by the wind or breaking, along the wind by their height, so a crest's front
+  is steeper than its back (by as much as measured in a wind-wave tank: none on an open sea, a little
+  in a hard wind over a short fetch), held back short of folding the surface over
   itself (which drew lumpy, cauliflower crests). Whitecaps (`Water::whitecaps`) come from the sea's main
   crests, the largest patch's, never from the ripples riding them: where one squeezes past
   breaking, foam builds up in a picture of that patch kept from frame to frame, spreading a
@@ -115,20 +117,64 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   over what each pixel covers, and the spread of slopes the averaging smooths away becomes
   roughness (LEAN mapping), so far water spreads the sun's glints as wide as its waves would, with
   no line where waves give way to roughness; up close, magnified, they're read by a cubic
-  B-spline, as straight-line blending between their points showed in the glints as squares. It reflects the sky over
+  B-spline, as straight-line blending between their points showed in the glints as squares. The waves too fine for
+  the mesh still hide what's behind them: near the camera two sight lines a pixel are followed, in
+  eight steps each, through their heights to where they land, and averaged as they'll look on
+  screen (one left the reflections' edges jagged, which anti-aliasing doesn't reach), and farther off the slopes are moved to
+  those that can be seen from there (`seenSlope`). Without it far sides of ripples showed, a static
+  of dark specks and streaks, worst with a low sun. To check such things, compare with ripples of
+  real height, many rays a pixel: more pixels of the same shader repeat its mistakes. It reflects the sky over
   the spread of slopes each pixel covers, not their average alone (Bruneton, Neyret and
-  Holzschuch 2010): read at four tilts toward and away from the camera, each with its own Fresnel
-  reflectance and weighted by how much of it is seen, facets reflecting below the horizon seeing
-  the next wave instead, so rough far water sits darker than the sky above it with a line between
+  Holzschuch 2010): read at eight tilts toward and away from the camera, four along each of the two sight
+  lines, each with its own Fresnel reflectance and weighted by how much of it is seen, facets reflecting below the horizon seeing
+  the sea behind them instead, and in it the low sky, so rough far water sits darker than the sky above it with a line between
   them, rather than mirroring the horizon's band. It glints the sun, and absorbs and scatters by color, blending over what was drawn
   beneath it with two outputs (dual-source blending): its own light, added, and how much of the
   bottom still shows, multiplied. A height map of the ground gives its depth everywhere, which
-  colors it, caps the main waves at about 0.6 of the depth as breaking does, fades the short ones
-  in the last 30 cm, and laces the waterline with foam (the rings read it averaged over the gaps
+  colors it and fades the short waves in the last 30 cm (the rings read it averaged over the gaps
   between them, so near land the surface doesn't wobble as they follow the camera); the light reaching the bottom loses what
-  the surface reflects of a low sun. `Water::waveHeight` says about how high the waves stand.
-  `Water::debug` draws it another way (its shape in clay, its height in color, its foam alone) and
-  switches each part off, through shaders of their own, so the water as it is costs nothing more.
+  the surface reflects of a low sun, and in the shallows near the camera the ripples gather and
+  spread it, so light moves on the bottom. `Water::waveHeight` says about how high the waves stand.
+  `Water::debug` draws it another way (its shape in clay, its height in color, its foam alone, where it breaks) and
+  switches each part off, through shaders of their own, so the water as it is costs nothing more. It also picks
+  between ways of making white water while the owner chooses one (Water Lab's CLAUDE.md); the Spilling way's
+  pictures, mesh and shaders are made only once it's first used.
+- Where water meets land (`shore.slang`, `shore_drawn.slang`, `render/shore.cpp`): near land the
+  sea's main waves stop being a pattern and become water that flows over the ground, worked out on
+  the GPU as shallow water (after Chentanez and Müller 2010) over the height map, so it runs up a
+  slope as a thin sheet and drains back, piles into bores where it shoals, swills round boulders and
+  comes back off a rock face, each shore different without being told how. An island sets nothing
+  up beyond `Water::ground`. It's worked out in two squares of 512 by 512 columns that follow the
+  camera, 64 m at 12.5 cm inside 256 m at 50 cm, the fine one held to the coarse one at its edge.
+  Offshore (deeper than about twice the waves' height, and not near land) the squares are held to
+  the sea's main waves, their height and how much water they carry, and what the land sends back is
+  soaked up there; the water drawn is the sea's own there, so the open sea looks the same with or
+  without a shore. Held to the water's speed rather than to how much crosses, the squares pumped
+  the shallows full; kept as how much crosses rather than its speed, thin water ran away with
+  itself. Shallow water alone runs waves too fast in deep water, so the depth a wave feels is the
+  one that gives the main waves their true speed, and offshore the speed of the waves it's held to.
+  Water carries its own motion along only in the shallows: in water too deep for the waves to break,
+  that worked up currents along a rock face that tore holes meters deep. The water's speed has one
+  limit whatever the step's length: a limit that loosens with shorter steps ran away at 60 frames a
+  second and not at 30, so check a change to it at both, for half a minute at a time.
+  What the water leaves is kept in the same squares: foam, born at a bore's front, at the tip of a
+  run-up and where water rises against rock, carried by the flow and drawn as lace (a pattern of
+  round holes in a film, carried with the water twice over and blended, so it drifts and stretches);
+  how long ago ground was under water; and how high the water reached, so a cliff is wet only as
+  far up as it was hit. The ground's own shader draws wet ground from those (after Lagarde's wet
+  surfaces): darker, and with a film of water shining on it, which a material that soaks
+  (`Material::soak`, sand) loses in a second or two and one that sheds (rock) keeps for most of a
+  minute. Water under 1.2 cm deep is that film, not water: the water's own look fades in across the
+  next 1.2 cm as the ground's film fades out, both from the same numbers, so there's no line
+  between them. The surface is carried on level from the water's edge into the dry ground beside
+  it, so the waterline falls where it meets the ground, finer than a column. Past the squares, and
+  far off, there are formulas in their place: ground wet as high as waves of this height reach, and
+  a fringe of foam where the main waves outgrow the depth, coming and going with their crests. The
+  squares cost nothing until there's ground shallow enough within them, and their pictures (48 MB)
+  are made only then; then each frame steps the fine square two to four times and the coarse one
+  once (a step's length follows how fast the waves and the water run). `Water::Debug::shore`
+  switches it off. The view of the bottom isn't bent by the surface, and no water is thrown into
+  the air where a wave strikes rock: both are still to do.
 - Materials are physically based, as glTF describes them: a color picture, a normal map, and a
   surface picture holding occlusion, roughness, metalness and height (glTF's occlusion-
   roughness-metalness picture, with height added in its alpha), lit by GGX (`brdf.slang`),

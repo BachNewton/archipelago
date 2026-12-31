@@ -211,6 +211,10 @@ void Gpu::createDevice(VkSurfaceKHR surface) {
     enable.features.dualSrcBlend = VK_TRUE;
     dualSourceBlending_ = true;
   }
+  if (available.fillModeNonSolid) {
+    enable.features.fillModeNonSolid = VK_TRUE;
+    wireframe_ = true;
+  }
   if (available.pipelineStatisticsQuery) {
     enable.features.pipelineStatisticsQuery = VK_TRUE;
     countsShaderRuns_ = true;

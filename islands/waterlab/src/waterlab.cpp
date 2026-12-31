@@ -1,5 +1,5 @@
-// A demo of water: the Gulf of Finland off Helsinki against five plain test shores along one coast,
-// with nautical markers standing in it, under the real sky, the clock and the wind set by hand.
+// A demo of water: the Gulf of Finland off Helsinki as open sea, or against five plain test shores
+// along one coast, with nautical markers standing in it, under the real sky, the clock and the wind set by hand.
 
 #include "coast.hpp"
 #include "markers.hpp"
@@ -7,6 +7,8 @@
 #include <archipelago/engine/island.hpp>
 #include <archipelago/kits/fly_camera.hpp>
 #include <archipelago/kits/sky_clock.hpp>
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -70,11 +72,14 @@ input.range sliderarrowdec, input.range sliderarrowinc { width: 0dp; height: 0dp
 constexpr const char* kPlaceName = "off Helsinki";
 
 constexpr char kKeyboardHint[] =
-    "WASD to fly, Q E to sink and rise, Shift faster · Right mouse button or arrows to look · 1 to 5 for each shore · "
+    "WASD to fly, Q E to sink and rise, Shift faster · Right mouse button or arrows to look · 1 to 5 for each shore, Tab for where from · "
     "Time [ ], wind - =, wind's way , ., fetch 9 0 · Space stops the clock · Esc to leave";
 constexpr char kControllerHint[] =
-    "Left stick to fly, triggers to sink and rise · Right stick to look · D-pad left and right for each shore, up and down "
+    "Left stick to fly, triggers to sink and rise · Right stick to look · D-pad left and right for each shore, Start for where from, up and down "
     "for the wind · X and Y turn the wind · B for a longer fetch · LB and RB run the clock, A stops it · Back to leave";
+
+constexpr char kBoatKeyboardHint[] = "Right mouse button or arrows to look · Time [ ], wind - =, wind's way , . · Esc to leave";
+constexpr char kBoatControllerHint[] = "Right stick to look · D-pad up and down for the wind, X and Y turn it · LB and RB run the clock · Back to leave";
 
 // A compass direction's name, such as "WSW", from its azimuth in degrees.
 const char* compassName(float azimuth) {
@@ -130,30 +135,60 @@ class WaterLab final : public Island {
     tuning.bind("whitecaps.albedo", whitecaps_.albedo);
     tuning.bind("whitecaps.glow", whitecaps_.glow);
     tuning.bind("whitecaps.glow_color", whitecaps_.glowColor);
+    tuning.bind("whitecaps.softness", whitecaps_.softness);
     // The debug menu's water lines, as tuning too, so a headless run can set them with --tune.
     tuning.bind("debug.view", view_);
     tuning.bind("debug.main_waves", parts_.patches[0]);
     tuning.bind("debug.middle_waves", parts_.patches[1]);
     tuning.bind("debug.ripples", parts_.patches[2]);
+    tuning.bind("debug.finest", parts_.finest);
     tuning.bind("debug.sideways", parts_.sideways);
     tuning.bind("debug.lean", parts_.lean);
     tuning.bind("debug.gusts", parts_.gusts);
+    tuning.bind("debug.steepening", parts_.steepening);
     tuning.bind("debug.foam", parts_.foam);
+    tuning.bind("debug.white_water", parts_.whiteWater);
+    tuning.bind("debug.body", parts_.body);
+    tuning.bind("debug.clumps", parts_.clumps);
+    tuning.bind("debug.shore", parts_.shore);
+    tuning.bind("debug.scale", showScale_);
+    tuning.bind("debug.land", showLand_);
+    tuning.bind("debug.one_wave", parts_.oneWave);
+    tuning.bind("debug.whitecap", whitecap_);
+    tuning.bind("debug.stand_back", standBack_);
+    tuning.bind("debug.spilling", parts_.spilling);
+    tuning.bind("debug.boat", boatShown_);
+    tuning.bind("debug.from", from_);
     DebugOptions& debug = context.debug();
     debug.section("Water");
-    debug.choice("View", view_, {"Lit", "Clay", "Height", "Foam"});
+    debug.choice("View", view_, {"Lit", "Clay", "Height", "Foam", "Breaking", "Wireframe"});
     debug.toggle("Main waves", parts_.patches[0]);
     debug.toggle("Middle waves", parts_.patches[1]);
     debug.toggle("Small ripples", parts_.patches[2]);
+    debug.toggle("Finest ripples (near)", parts_.finest);
     debug.toggle("Sideways push toward crests", parts_.sideways);
     debug.toggle("Lean downwind", parts_.lean);
     debug.toggle("Gusts", parts_.gusts);
-    debug.toggle("Foam", parts_.foam);
+    debug.toggle("Breaking crests steepen", parts_.steepening);
+    debug.toggle("Foam left behind", parts_.foam);
+    debug.toggle("White water on breaking crests", parts_.whiteWater);
+    debug.toggle("Body of the white water", parts_.body);
+    debug.toggle("Clumps of white water", parts_.clumps);
+    debug.toggle("Water flowing over the shore", parts_.shore);
+    debug.toggle("On a boat", boatShown_);
+    debug.toggle("Scale poles", showScale_);
+    debug.toggle("Land", showLand_);
+    debug.choice("Shores seen from", from_, {"Over the water", "Standing at the waterline", "Crouching at it", "Mid distance", "A boat far out", "Above"});
+    debug.toggle("One wave, breaking over and over", parts_.oneWave);
+    debug.choice("White water", whitecap_, {"Pattern", "Painted", "Thick", "Thick with spray", "Spilling"});
     // The coast faces the open sea at its azimuth, so north is that far round from the sea's way.
     float turn = glm::radians(seaAzimuth_ - 180.0f);
     north_ = glm::vec3(std::sin(turn), 0.0f, std::cos(turn));
     clock_.start(context, {.north = north_});
-    view(0);
+    landShown_ = showLand_;
+    oneWaveShown_ = parts_.oneWave;
+    fromShown_ = from_;
+    view(showLand_ || parts_.oneWave ? 0 : kPolesShore);
 
     Input& input = context.input();
     back_ = input.addButton("clock_back", {Key::LeftBracket, ControllerButton::LeftShoulder});
@@ -172,13 +207,21 @@ class WaterLab final : public Island {
     for (std::size_t i = 0; i < shoreKeys_.size(); ++i) {
       shoreKeys_[i] = input.addButton(std::format("shore_{}", i + 1), {kDigits[i]});
     }
+    nextFrom_ = input.addButton("shore_from", {Key::Tab, ControllerButton::Start});
     quit_ = input.addButton("quit", {Key::Escape, ControllerButton::Back});
     panel_ = &context.ui().load(kPanel);
     markers_ = makeMarkers();
+    boat_ = makeBoat();
+    // Looking out over the rail, and a little down.
+    if (onBoat()) camera_.face(outward() + glm::vec3(0.0f, -0.07f, 0.0f));
     // The shapes are fully matte: a sheen would catch a low sun and shine up through the shallows.
+    // All they say of themselves is whether water soaks into them or runs off.
     auto matte = std::make_shared<render::Material>();
     matte->roughness = 1.0f;
     matte_ = matte;
+    auto sand = std::make_shared<render::Material>(*matte);
+    sand->soak = 1.0f;
+    sand_ = sand;
   }
 
   void update(IslandContext& context, float seconds) override {
@@ -188,18 +231,34 @@ class WaterLab final : public Island {
       return;
     }
     if (input.pressed(pause_)) clock_.setRunning(!clock_.running());
-    for (std::size_t i = 0; i < shoreKeys_.size(); ++i) {
-      if (input.pressed(shoreKeys_[i])) view(i);
+    if (input.pressed(nextFrom_)) from_ = std::fmod(std::round(from_) + 1.0f, static_cast<float>(kFromCount));
+    if (landShown_ != showLand_ || oneWaveShown_ != parts_.oneWave || fromShown_ != from_) {
+      landShown_ = showLand_;
+      oneWaveShown_ = parts_.oneWave;
+      fromShown_ = from_;
+      view(shore_);
     }
-    if (input.pressed(previous_)) view((shore_ + Coast::kShores.size() - 1) % Coast::kShores.size());
-    if (input.pressed(next_)) view((shore_ + 1) % Coast::kShores.size());
-    // Flying, never below the ground or into the waves.
+    if (onBoat() != wasOnBoat_) {
+      wasOnBoat_ = onBoat();
+      if (wasOnBoat_) camera_.face(outward() + glm::vec3(0.0f, -0.07f, 0.0f));
+      else view(shore_);
+    }
+    if (!onBoat()) {
+      for (std::size_t i = 0; i < shoreKeys_.size(); ++i) {
+        if (input.pressed(shoreKeys_[i])) view(i);
+      }
+      if (input.pressed(previous_)) view((shore_ + Coast::kShores.size() - 1) % Coast::kShores.size());
+      if (input.pressed(next_)) view((shore_ + 1) % Coast::kShores.size());
+    }
+    // Flying, never below the ground or into the waves; on the boat, standing where it is.
     glm::vec3 at = camera_.position();
-    float below = std::max(coast_.height(at.x, at.z), 0.0f);
+    float below = std::max(ground(at), 0.0f);
     camera_.update(context, at.y - below);
     at = camera_.position();
-    float waves = water().waveHeight();
-    camera_.setPosition({at.x, std::max(at.y, std::max(coast_.height(at.x, at.z), waves) + kClearance), at.z});
+    // Over the shallows the waves stand no higher than the water is deep, and on land there are none.
+    float waves = std::min(water().waveHeight(), std::max(-0.8f * ground(at), 0.0f));
+    camera_.setPosition({at.x, std::max(at.y, std::max(ground(at), waves) + kClearance), at.z});
+    if (onBoat()) camera_.setPosition(glm::vec3(boatAt() * glm::vec4(Boat::kEye, 1.0f)));
     clock_.update(seconds);
     if (input.held(forward_)) clock_.scrub(seconds * scrubSpeed_);
     if (input.held(back_)) clock_.scrub(-seconds * scrubSpeed_);
@@ -236,9 +295,16 @@ class WaterLab final : public Island {
     panel_->setText("place", placeLine());
     panel_->setText("wind", std::format("Wind {:.1f} m/s, {}", windSpeed_, windName(windSpeed_)));
     panel_->setText("from", std::format("from {} ({:.0f}°)", compassName(windFrom_), windFrom_));
-    panel_->setText("shore", std::format("Shore {}: {}", shore_ + 1, Coast::kShores[shore_].name));
+    panel_->setText("shore", showLand_ ? std::format("Shore {}: {}", shore_ + 1, Coast::kShores[shore_].name) : std::string("Open sea, no land"));
     panel_->setText("state", clock_.running() ? std::format("clock running, a day in {:.0f} minutes", clock_.dayMinutes()) : "clock stopped");
-    panel_->setText("hint", input.lastDevice() == Device::Controller ? kControllerHint : kKeyboardHint);
+    // On the boat only the sea shows, once the hint has been up a while.
+    bool controller = input.lastDevice() == Device::Controller;
+    panel_->setStyle("side", "display", onBoat() ? "none" : "block");
+    if (onBoat()) {
+      panel_->setText("hint", waterTime_ > kHintSeconds ? "" : controller ? kBoatControllerHint : kBoatKeyboardHint);
+    } else {
+      panel_->setText("hint", controller ? kControllerHint : kKeyboardHint);
+    }
   }
 
   // The water, as the sliders set it. The wind blows from its compass direction, so toward the
@@ -253,20 +319,110 @@ class WaterLab final : public Island {
     water.scattering = scattering_;
     water.whitecaps = whitecaps_;
     water.crestLight = crestLight_;
-    water.ground = coast_.heights();
+    if (showLand_) water.ground = coast_.heights();
     water.debug = parts_;
-    water.debug.view = static_cast<render::Water::Debug::View>(std::clamp(static_cast<int>(std::lround(view_)), 0, 3));
+    water.debug.view = static_cast<render::Water::Debug::View>(std::clamp(static_cast<int>(std::lround(view_)), 0, 5));
+    water.debug.oneWaveAt = kOneWaveAt;
+    water.debug.whitecap = static_cast<render::Water::Debug::Whitecap>(std::clamp(static_cast<int>(std::lround(whitecap_)), 0, 4));
     return water;
   }
 
+  // Standing on the boat: on the open sea alone, not beside the one wave or the shores.
+  bool onBoat() const { return boatShown_ && !parts_.oneWave && !showLand_; }
+
+  // The way out over the boat's rail: some way round from where the wind blows from, so the waves
+  // come in from ahead and to the left, showing their fronts.
+  glm::vec3 outward() const { return compass(kBoatFaces); }
+
+  // The boat's place in the world: out on the open sea, heaving, rolling and pitching about as
+  // slowly as the main waves pass, the more the higher they are, never quite evenly.
+  glm::mat4 boatAt() const {
+    float height = water().waveHeight();
+    float peak = 22.0f * std::cbrt(96.2f / std::max(windSpeed_ * fetchKm_ * 1000.0f, 1.0f));
+    float t = waterTime_ * std::clamp(peak, 0.5f, 2.0f);
+    float rough = std::min(height / 2.0f, 2.0f);
+    float heave = rough * (0.22f * std::sin(t * 0.93f) + 0.12f * std::sin(t * 0.61f + 1.7f));
+    float roll = glm::radians(rough * (1.5f * std::sin(t * 0.88f + 0.6f) + 0.8f * std::sin(t * 1.27f + 2.1f)));
+    float pitch = glm::radians(rough * (0.8f * std::sin(t * 0.74f + 2.6f) + 0.4f * std::sin(t * 1.13f)));
+    glm::vec3 out = outward();
+    glm::mat4 at = glm::translate(glm::mat4(1.0f), glm::vec3(kBoatPlace.x, heave, kBoatPlace.y));
+    at = glm::rotate(at, std::atan2(-out.x, -out.z), glm::vec3(0.0f, 1.0f, 0.0f));
+    at = glm::rotate(at, roll, glm::vec3(1.0f, 0.0f, 0.0f));
+    return glm::rotate(at, pitch, glm::vec3(0.0f, 0.0f, 1.0f));
+  }
+
+  // The ground's height under a point, or none to speak of with the land taken away.
+  float ground(glm::vec3 at) const { return showLand_ ? coast_.height(at.x, at.z) : -1000.0f; }
+
   // Flies the camera to look at a shore from over the water, off to one side, so its slope and its
-  // waterline both show.
+  // waterline both show; or, with the land taken away, out to sea from there.
   void view(std::size_t shore) {
     shore_ = shore;
     float x = Coast::kShores[shore].x;
-    glm::vec3 eye(x + 16.0f, 3.0f, -18.0f);
+    if (parts_.oneWave) {
+      // Around the spot where the one wave breaks: ahead of it and to one side, square to the side,
+      // ahead of it, behind it, and high over it. How far downwind, to the side and up.
+      static constexpr std::array<glm::vec3, Coast::kShores.size()> kFrom{
+          {{24.0f, 13.0f, 4.5f}, {4.0f, 24.0f, 3.5f}, {30.0f, 1.0f, 4.5f}, {-26.0f, 9.0f, 7.0f}, {8.0f, 10.0f, 26.0f}}};
+      glm::vec3 along = -compass(windFrom_), side(-along.z, 0.0f, along.x);
+      glm::vec3 spot(kOneWaveAt.x, 0.0f, kOneWaveAt.y);
+      // From the same way but further off and higher, as from a ship's deck, by `debug.stand_back` times.
+      glm::vec3 from = kFrom[shore] * std::max(standBack_, 0.1f);
+      glm::vec3 eye = spot + along * from.x + side * from.y + glm::vec3(0.0f, from.z, 0.0f);
+      camera_.setPosition(eye);
+      camera_.face(spot + along * 3.0f + glm::vec3(0.0f, 0.8f, 0.0f) - eye);
+      return;
+    }
+    if (!showLand_) {
+      glm::vec3 eye(x + 16.0f, 4.0f, -4.0f);
+      camera_.setPosition(eye);
+      camera_.face(glm::vec3(x, 0.5f, -50.0f) - eye);
+      return;
+    }
+    // Where the ground comes up through a height on the way inland from the calm waterline.
+    auto inland = [&](float along, float height) {
+      float z = -2.0f;
+      while (z < 20.0f && coast_.bed(along, z) < height) z += 0.05f;
+      return z;
+    };
+    glm::vec3 eye(x + 16.0f, 3.0f, -18.0f), target(x, 0.3f, -1.0f);
+    switch (static_cast<int>(std::lround(from_))) {
+      case 1: {
+        // Standing where the waves wash, eyes 1.7 m up, looking down at the water about the feet; on
+        // the rock face, from its top, down at its foot.
+        float z = inland(x + 1.0f, 0.02f + 0.03f * water().waveHeight());
+        bool face = coast_.height(x + 1.0f, z + 0.6f) > 2.0f;
+        if (face) z = inland(x + 1.0f, 3.4f);  // at the brink
+        eye = glm::vec3(x + 1.0f, coast_.height(x + 1.0f, z) + 1.7f, z);
+        target = face ? glm::vec3(x + 1.5f, -0.5f, z - 2.4f) : glm::vec3(x + 1.7f, coast_.height(x + 1.7f, z - 1.1f), z - 1.1f);
+        break;
+      }
+      case 2: {
+        // Crouching by the water, looking along the shore.
+        float z = inland(x - 5.0f, 0.05f + 0.05f * water().waveHeight());
+        bool face = coast_.height(x - 5.0f, z + 0.6f) > 2.0f;
+        if (face) z = inland(x - 5.0f, 3.4f);
+        eye = glm::vec3(x - 5.0f, coast_.height(x - 5.0f, z) + 0.55f, z);
+        target = glm::vec3(x + 4.0f, face ? -1.0f : 0.0f, face ? z - 2.6f : z - 3.0f);
+        break;
+      }
+      case 3:
+        eye = glm::vec3(x + 12.0f, 5.0f, -42.0f);
+        target = glm::vec3(x, 0.0f, 0.0f);
+        break;
+      case 4:
+        // From a boat's deck a few hundred meters off, the whole coast across the view.
+        eye = glm::vec3(0.25f * x, 4.0f, -220.0f);
+        target = glm::vec3(0.25f * x, 2.0f, 0.0f);
+        break;
+      case 5:
+        eye = glm::vec3(x, 34.0f, -7.0f);
+        target = glm::vec3(x, 0.0f, -6.6f);
+        break;
+      default: break;
+    }
     camera_.setPosition(eye);
-    camera_.face(glm::vec3(x, 0.3f, -1.0f) - eye);
+    camera_.face(target - eye);
   }
 
   // The way a compass direction points across the world, from its azimuth in degrees.
@@ -294,6 +450,19 @@ class WaterLab final : public Island {
   void draw(IslandContext& context, render::Scene& scene) override {
     (void)context;
     camera_.place(scene.camera);
+    if (onBoat()) {
+      // The camera leans with the deck.
+      glm::mat4 boat = boatAt();
+      glm::vec3 out = outward();
+      glm::mat3 lean = glm::mat3(boat) * glm::transpose(glm::mat3(glm::rotate(glm::mat4(1.0f), std::atan2(-out.x, -out.z), glm::vec3(0.0f, 1.0f, 0.0f))));
+      scene.camera.target = scene.camera.position + lean * camera_.facing();
+      scene.camera.up = lean * glm::vec3(0.0f, 1.0f, 0.0f);
+      for (const glm::mat4& tube : boat_.tubes) scene.models.push_back({boat_.tube, boat * tube, glm::vec3(1.0f)});
+      for (render::Box box : boat_.boxes) {
+        box.transform = boat * box.transform;
+        scene.boxes.push_back(box);
+      }
+    }
     scene.camera.nearPlane = 0.1f;
     scene.camera.farPlane = 2.0e7f;  // past the edges of the water and the land
 
@@ -301,27 +470,44 @@ class WaterLab final : public Island {
     scene.shadows = true;
     scene.shadowDistance = 40.0f;
 
-    scene.models.push_back({coast_.land(), glm::mat4(1.0f), groundColor_, render::Surface::Plain, matte_});
-    scene.models.push_back({coast_.boulders(), glm::mat4(1.0f), groundColor_, render::Surface::Plain, matte_});
+    if (showLand_) {
+      scene.models.push_back({coast_.sand(), glm::mat4(1.0f), groundColor_ * kSandTone, render::Surface::Plain, sand_});
+      scene.models.push_back({coast_.rock(), glm::mat4(1.0f), groundColor_, render::Surface::Plain, matte_});
+      scene.models.push_back({coast_.boulders(), glm::mat4(1.0f), groundColor_, render::Surface::Plain, matte_});
+    }
     scene.models.push_back({markers_.mesh, glm::mat4(1.0f), glm::vec3(1.0f)});
+    if (showScale_) scene.models.push_back({markers_.scale, glm::mat4(1.0f), glm::vec3(1.0f)});
     scene.boxes.insert(scene.boxes.end(), markers_.boxes.begin(), markers_.boxes.end());
 
     scene.water = water();
   }
 
  private:
+  static constexpr float kBoatFaces = 290.0f;  // degrees from north toward east
+  static constexpr glm::vec2 kBoatPlace{0.0f, -1500.0f};  // clear of the markers
+  static constexpr float kHintSeconds = 10.0f;
   static constexpr float kClearance = 0.5f;  // meters the camera keeps above the ground and the waves
+  static constexpr std::size_t kPolesShore = 2;  // the rock face, which the scale poles stand off
 
   Coast coast_;
   Markers markers_;
-  std::shared_ptr<const render::Material> matte_;
+  Boat boat_;
+  bool boatShown_ = true;
+  bool wasOnBoat_ = true;  // as it was last frame, to look the right way when it changes
+  bool showScale_ = false;  // the poles and person for scale
+  bool showLand_ = false;  // off while the open sea is judged, as the water behaves differently near ground
+  static constexpr glm::vec2 kOneWaveAt{0.0f, -400.0f};  // clear of the markers and the poles
+  bool oneWaveShown_ = false;  // as it was last frame, as with the land
+  bool landShown_ = false;  // as it was last frame, to look the right way when it changes
+  std::shared_ptr<const render::Material> matte_, sand_;
+  static constexpr float kSandTone = 1.35f;  // the sand's grey against the rock's, so the two tell apart
   kits::FlyCamera camera_;
   kits::SkyClock clock_;
   ui::Document* panel_ = nullptr;
   std::size_t shore_ = 0;
   std::array<ButtonAction, Coast::kShores.size()> shoreKeys_{};
   ButtonAction back_{}, forward_{}, pause_{}, calmer_{}, windier_{}, windLeft_{}, windRight_{}, shorterFetch_{}, longerFetch_{}, nextFetch_{},
-      previous_{}, next_{}, quit_{};
+      previous_{}, next_{}, nextFrom_{}, quit_{};
   float waterTime_ = 0.0f;
   glm::vec3 north_{0.0f, 0.0f, -1.0f};
 
@@ -340,6 +526,13 @@ class WaterLab final : public Island {
   float crestLight_ = 1.0f;
   // The debug menu's: how the water's drawn, by the index of its view, and which of its parts.
   float view_ = 0.0f;
+  float whitecap_ = 4.0f;  // and how its white water is made
+  float standBack_ = 1.0f;  // how many times further off the one wave's views stand
+  // Where the shores are seen from: over the water, standing at the waterline, crouching at it,
+  // from mid distance, from a boat far out, or from above.
+  static constexpr int kFromCount = 6;
+  float from_ = 0.0f;
+  float fromShown_ = 0.0f;  // as it was last frame, as with the land
   render::Water::Debug parts_;
 };
 

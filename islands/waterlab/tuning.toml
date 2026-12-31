@@ -12,7 +12,7 @@ fly_fast = 4.0            # times faster with Shift held
 year = 2026
 month = 8
 day = 25
-start_hour = 17.5       # local time (EEST) when the island opens: the sun low over the sea
+start_hour = 13.0       # local time (EEST) when the island opens: the sun high
 day_minutes = 20.0      # real minutes a whole day takes
 
 [scrub]
@@ -25,19 +25,20 @@ sea_azimuth = 240.0     # degrees from north toward east that the coast faces th
 # The Gulf's: per meter, how much of each color the water absorbs, and how much it scatters.
 absorption = [0.5, 0.18, 0.22]
 scattering = [0.008, 0.012, 0.014]
-wind_speed = 5.0        # meters a second, when the island opens
+wind_speed = 13.0       # meters a second, when the island opens: a choppy day, whitecaps all over
 wind_from = 255.0       # compass degrees the wind blows from, when the island opens: off the sea
 wind_change = 4.0       # meters a second, each second a wind key is held
 wind_turn = 45.0        # degrees, each second a wind-turning key is held
-fetch_km = 30.0         # km of open water the wind has crossed, when the island opens
-crest_light = 4.0        # how brightly the sun shines through thin crests, 1 for the realistic look
+fetch_km = 100.0        # km of open water the wind has crossed, when the island opens
+crest_light = 1.0       # how brightly the sun shines through thin crests
 
 [whitecaps]
 amount = 1.0            # times the share of the sea real whitecaps cover at the wind
-fade = 6.0              # seconds foam takes to fade to about a third
-albedo = 0.8            # the share of light fresh foam sends back
-glow = 0.3              # how brightly the bubbles under foam light up the water
-glow_color = [0.3, 0.85, 0.75]  # their color; negative for the water's own
+fade = 4.0              # seconds foam takes to fade to about a third
+albedo = 0.5            # the share of light fresh foam sends back
+glow = 0.08             # how brightly the bubbles under foam light up the water
+glow_color = [-1.0, -1.0, -1.0]  # their color; negative for the water's own
+softness = 0.0          # the white water's edges: 0 crisp lace, as real foam, to 1 soft patches
 
 [ground]
 color = [0.18, 0.18, 0.18]   # linear RGB: Sky Lab's neutral grey

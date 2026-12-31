@@ -28,6 +28,8 @@ Sampler2D skyView;
 [[vk::binding(6, 0)]]
 StructuredBuffer<Lighting> lighting;
 
+#include "shore_drawn.slang"
+
 // The material's pictures. Those it leaves out are one texel: white, a flat normal, and a surface
 // open to the sky, its roughness and metalness the material's own, and flat.
 [[vk::binding(0, 1)]]
@@ -43,7 +45,7 @@ Sampler2D overlayPicture;
 
 // What the material says beyond its pictures; the renderer's MaterialConstants matches it.
 struct MaterialConstants {
-    float4 surface;   // x: roughness; y: metalness; z: height between the lowest and highest points, meters
+    float4 surface;   // x: roughness; y: metalness; z: height between the lowest and highest points, meters; w: how far it soaks up water, 0 to 1
     float4 settings;  // x: 1 when cut out; y: 1 with a normal map; z: uv units the pictures repeat over; w: 1 when varied
     float4 overlay;   // xy: the overlay's corner in uv; z: its size, 0 for none; w: its relief, meters
 };
@@ -492,6 +494,18 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         float2 cell = floor(input.worldPosition.xz);
         float checker = abs(cell.x + cell.y) % 2.0;
         base *= lerp(0.88, 1.0, checker);
+    }
+    // By water: the ground dark and shining where waves have lately been, with their foam left on it.
+    float2 acrossX = ddx(input.worldPosition.xz), acrossY = ddy(input.worldPosition.xz);
+    if (shore.map.w > 0.5) {
+        float soak = material.surface.w;
+        ShoreGround ashore = shoreGroundLook(input.worldPosition, surface.y, acrossX, acrossY, soak);
+        base *= lerp(1.0, lerp(0.62, 0.42, soak), ashore.wet);
+        s.roughness = lerp(lerp(s.roughness, s.roughness * 0.8, ashore.wet), 0.06, ashore.film);
+        s.normal = normalize(lerp(s.normal, surface, 0.8 * ashore.film));
+        float foam = ashore.foam.cover * lerp(0.25, 0.9, ashore.foam.thick);
+        base = lerp(base, 0.5, foam);
+        s.roughness = lerp(s.roughness, 0.9, foam);
     }
     float3 color = lightSurface(input, s, base, surface, toCamera);
     if (!air) return float4(lerp(color, sky, haze), coverage);

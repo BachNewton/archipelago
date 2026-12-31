@@ -163,6 +163,23 @@ void gauge(Builder& build) {
   build.cylinder(kRadius, from, 3.2f, kWhite);
 }
 
+// A scale pole: red and white by the meter, from the calm water's level to 5 m above it, and white
+// below, to under the seabed.
+void scalePole(Builder& build) {
+  constexpr float kRadius = 0.12f;
+  build.cylinder(kRadius, -40.0f, 0.0f, kWhite);
+  for (int meter = 0; meter < 5; ++meter) {
+    build.cylinder(kRadius, static_cast<float>(meter), static_cast<float>(meter + 1), meter % 2 == 0 ? kRed : kWhite);
+  }
+}
+
+// A person, 1.8 m tall, their feet at height `y`: legs, a body and a head.
+void person(Builder& build, float y) {
+  build.cylinder(0.14f, y, y + 0.85f, kBlack);
+  build.cylinder(0.21f, y + 0.85f, y + 1.5f, kYellow);
+  build.ball(0.15f, y + 1.65f, kWhite);
+}
+
 }  // namespace
 
 Markers makeMarkers() {
@@ -213,7 +230,54 @@ Markers makeMarkers() {
   }
 
   markers.mesh = mesh;
+
+  // For scale out at sea: poles 10 m apart, in a row straight out from the rock face and another
+  // across it, and by where they cross a person on a platform 3 m up, clear of most waves.
+  auto scale = std::make_shared<render::Mesh>();
+  Builder measure(*scale);
+  for (int i = 3; i <= 10; ++i) {
+    measure.at({0.0f, 0.0f, -10.0f * static_cast<float>(i)});
+    scalePole(measure);
+  }
+  for (int i = -5; i <= 2; ++i) {
+    if (i == 0) continue;
+    measure.at({10.0f * static_cast<float>(i), 0.0f, -50.0f});
+    scalePole(measure);
+  }
+  measure.at({-5.0f, 0.0f, -45.0f});
+  measure.cylinder(0.12f, -40.0f, 2.9f, kWhite);
+  measure.cylinder(0.8f, 2.9f, 3.0f, kWhite);
+  person(measure, 3.0f);
+  markers.scale = scale;
   return markers;
+}
+
+Boat makeBoat() {
+  Boat boat;
+  auto mesh = std::make_shared<render::Mesh>();
+  Builder build(*mesh);
+  build.cylinder(0.5f, 0.0f, 1.0f, kWhite);
+  boat.tube = mesh;
+  constexpr float kLong = 14.0f, kSide = 2.5f, kTop = 1.0f;
+  const glm::mat4 one(1.0f);
+  // A tube this thick from one point along the boat or up.
+  auto up = [&](glm::vec3 foot, float height, float thick) {
+    boat.tubes.push_back(glm::scale(glm::translate(one, foot), glm::vec3(thick, height, thick)));
+  };
+  auto along = [&](float y, float z, float thick) {
+    glm::mat4 lying = glm::rotate(glm::translate(one, glm::vec3(kLong * 0.5f, y, z)), std::numbers::pi_v<float> * 0.5f, glm::vec3(0.0f, 0.0f, 1.0f));
+    boat.tubes.push_back(glm::scale(lying, glm::vec3(thick, kLong, thick)));
+  };
+  for (float side : {-kSide, kSide}) {
+    along(Boat::kDeck + kTop, side, 0.05f);
+    along(Boat::kDeck + kTop * 0.66f, side, 0.025f);
+    along(Boat::kDeck + kTop * 0.33f, side, 0.025f);
+    // The posts stand clear of the middle, where one looks out.
+    for (float x = -6.3f; x < kLong * 0.5f; x += 1.8f) up({x, Boat::kDeck, side}, kTop, 0.038f);
+    boat.boxes.push_back({glm::scale(glm::translate(one, glm::vec3(0.0f, Boat::kDeck + 0.04f, side)), glm::vec3(kLong, 0.12f, 0.08f)), kWhite});
+  }
+  boat.boxes.push_back({glm::scale(glm::translate(one, glm::vec3(0.0f, Boat::kDeck - 0.1f, 0.0f)), glm::vec3(kLong, 0.2f, kSide * 2.0f)), glm::vec3(0.16f, 0.17f, 0.17f)});
+  return boat;
 }
 
 }  // namespace archipelago::waterlab

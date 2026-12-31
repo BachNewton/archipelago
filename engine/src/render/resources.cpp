@@ -40,7 +40,7 @@ GpuBuffer createBuffer(Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage, Vm
   info.usage = usage;
   VmaAllocationCreateInfo allocation{};
   allocation.usage = VMA_MEMORY_USAGE_AUTO;
-  allocation.flags = hostAccess | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+  if (hostAccess) allocation.flags = hostAccess | VMA_ALLOCATION_CREATE_MAPPED_BIT;
   GpuBuffer buffer;
   VmaAllocationInfo allocated;
   check(vmaCreateBuffer(gpu.allocator(), &info, &allocation, &buffer.buffer, &buffer.allocation, &allocated), "Creating a buffer");

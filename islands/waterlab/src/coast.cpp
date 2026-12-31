@@ -16,6 +16,8 @@ float smoothstep(float edge0, float edge1, float x) {
 // How high the land stands behind every shore, and how deep the open sea gets.
 constexpr float kInland = 3.0f;
 constexpr float kOpenSea = -20.0f;
+// The middle three shores are rock, this far along the coast either way; beyond is sand.
+constexpr float kRockTo = 75.0f;
 
 // Each shore's profile: its height at a distance `out` from the shoreline toward the open sea,
 // negative inland.
@@ -120,7 +122,8 @@ Coast::Coast() {
     stones_.push_back({center, radii});
   }
 
-  // The land: a grid whose height comes from the shores, fine near them and growing to the horizon.
+  // The land: a grid whose height comes from the shores, fine near them and growing to the horizon,
+  // its triangles shared out between the sand and the rock by where they lie along the coast.
   auto land = std::make_shared<render::Mesh>();
   std::vector<float> along = gridLines(-170.0f, 170.0f, 2.0f);
   std::vector<float> across = acrossLines();
@@ -139,17 +142,26 @@ Coast::Coast() {
       land->indices.insert(land->indices.end(), {a, c, d, a, d, b});
     }
   }
-  land_ = land;
+  auto sand = std::make_shared<render::Mesh>(), rock = std::make_shared<render::Mesh>();
+  sand->vertices = rock->vertices = land->vertices;
+  // Two triangles to a square of the grid, kept together so the line between sand and rock is straight.
+  for (std::size_t i = 0; i + 5 < land->indices.size(); i += 6) {
+    float x = 0.5f * (land->vertices[land->indices[i]].position.x + land->vertices[land->indices[i + 2]].position.x);
+    render::Mesh& part = std::abs(x) > kRockTo ? *sand : *rock;
+    part.indices.insert(part.indices.end(), land->indices.begin() + static_cast<std::ptrdiff_t>(i), land->indices.begin() + static_cast<std::ptrdiff_t>(i) + 6);
+  }
+  sand_ = sand;
+  rock_ = rock;
 
   auto boulders = std::make_shared<render::Mesh>();
   for (const Boulder& stone : stones_) addBoulder(*boulders, stone.center, stone.radii);
   boulders_ = boulders;
 
-  // The depth the water reads: a square around the shores, 0.625 m a sample, boulders included.
+  // The depth the water reads: a square around the shores, 0.3125 m a sample, boulders included.
   auto map = std::make_shared<render::HeightMap>();
   map->corner = {-320.0f, -400.0f};
   map->size = 640.0f;
-  map->resolution = 1025;
+  map->resolution = 2049;
   map->heights.resize(std::size_t{map->resolution} * map->resolution);
   float spacing = map->size / static_cast<float>(map->resolution - 1);
   for (std::uint32_t row = 0; row < map->resolution; ++row) {
@@ -180,6 +192,8 @@ float Coast::groundHeight(float x, float z) const {
 
 float Coast::height(float x, float z) const {
   float h = groundHeight(x, z);
+  // The boulders all lie on the last shore.
+  if (std::abs(x - kShores[4].x) > 24.0f || z > 5.0f || z < -20.0f) return h;
   for (const Boulder& stone : stones_) {
     glm::vec2 offset = (glm::vec2(x, z) - glm::vec2(stone.center.x, stone.center.z)) / glm::vec2(stone.radii.x, stone.radii.z);
     float inside = 1.0f - glm::dot(offset, offset);

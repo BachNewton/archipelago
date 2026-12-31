@@ -90,6 +90,10 @@ struct Material {
   float roughness = 0.6f;  // 0 polished like glass, 1 matte like chalk
   float metalness = 0.0f;  // 0 stone, wood or skin; 1 bare metal
   float height = 0.0f;     // meters between the surface picture's lowest and highest points: 0 for flat
+  // Where water washes over it: 0 sheds it as rock does, keeping a shining film for most of a
+  // minute and darkening a little; 1 soaks it up as sand does, the film gone in a second or two and
+  // the ground left much darker, for minutes.
+  float soak = 0.0f;
   bool cutout = false;     // where the color picture's alpha is below a half, there's no surface
   // How far the pictures span in the mesh's uv: they repeat every this many units. A mesh with uv
   // in meters, such as ground, sets it to a picture's real width.
@@ -183,6 +187,7 @@ struct Water {
     float albedo = 0.5f;  // the share of light fresh foam sends back, as measured on real foam
     float glow = 0.08f;   // how brightly the bubbles under foam light up the water
     glm::vec3 glowColor{-1.0f};  // their color; negative for the water's own, from its absorption
+    float softness = 0.0f;  // the white water's edges: 0 crisp lace, as real foam, to 1 soft patches
   } whitecaps;
   std::shared_ptr<const HeightMap> ground;  // none: deep everywhere
   // For looking at the water's parts one at a time: another way of drawing it, and switches that
@@ -190,16 +195,40 @@ struct Water {
   struct Debug {
     enum class View : std::uint8_t {
       Lit,     // as it is
-      Clay,    // the surface's own shape: matte grey under a low light from across the wind
+      Clay,    // the surface's own shape: matte grey under a low light from upwind and to the side
       Height,  // colored by height against the waves' height: blue troughs to red crests
       Foam,    // how much foam, white on black
+      Breaking,  // the clay, with foam faintly blue and where a main crest is breaking right now red
+      Wireframe,  // the clay, with the edges of its triangles, fading far away where they crowd
     };
     View view = View::Lit;
     std::array<bool, 3> patches{true, true, true};  // the main waves, the middle ones, the small ripples
+    bool finest = true;    // ripples finer still, near the camera; off, the surface is only rougher
     bool sideways = true;  // points pushed sideways toward the crests
     bool lean = true;      // the main waves leaning downwind
     bool gusts = true;
-    bool foam = true;
+    bool steepening = true;  // main crests sharpening and leaning further as they break
+    bool foam = true;        // the foam left behind
+    bool whiteWater = true;  // the white water on crests breaking right now
+    bool body = true;        // the lumpy heap it stands up in
+    bool clumps = true;      // its clumps, standing on the water near the camera
+    bool shore = true;       // the water of the last stretch before land, flowing over the ground
+    // For working on one whitecap: in place of the main waves, a single wave as long as they are, whose
+    // crest grows, breaks at the same spot and dies away, over and over.
+    bool oneWave = false;
+    glm::vec2 oneWaveAt{0.0f};  // the spot, in x and z
+    // How white water is made, while its look is being chosen.
+    enum class Whitecap : std::uint8_t {
+      Pattern,    // a bubble pattern on the surface
+      Painted,    // solid white on the crest's front, thin veins of foam behind it, all on the surface
+      Thick,      // a layer of foam standing on the water, looked into along each line of sight
+      Spray,      // thick, with fine spray flung off the crest
+      Spilling,   // white water of its own on the crests that spill, the foam it leaves, and spray the wind takes
+    };
+    Whitecap whitecap = Whitecap::Pattern;
+    // With spilling white water, how hard crests spill, times: how high the white water stands and how
+    // much spray comes off it; below 1, how white a spilling crest turns as well.
+    float spilling = 1.0f;
   } debug;
 };
 

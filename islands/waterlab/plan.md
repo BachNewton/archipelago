@@ -11,27 +11,25 @@ takes, to cheap fakes far enough off that no one can tell. Each step shows it up
 and far off.
 
 1. **Breaking you can see.** Foam is what breaking leaves behind; until the break itself shows,
-   foam reads as paint. Judged together, as one event, in a video at a few winds:
+   foam reads as paint. Built and judged in order, each part in a video at a few winds on top of
+   the one before, as each looks wrong without the one under it:
+   - The break: a main crest steepening to a peak and spilling forward down its front, never
+     water curling over; with the sun behind them, thin crests glow with the water's own color,
+     before and as they break.
    - The active whitecap: dense, bright, churning foam along a crest's front as it breaks, riding
      with it, leaving the fading lace behind.
-   - Light through the crests: with the sun behind them, thin crests glow with the water's own
-     color, before and as they break.
-   - A slight forward lean where a crest breaks, so it spills rather than peaks; never water
-     curling over.
    - Spray and spindrift: particles from crests breaking right now, not from old foam: some spray
      from about 8 m/s, spindrift torn off the crests along the wind from Beaufort 8, haze from
      Beaufort 9. Lit from behind they glow toward the sun. A first particle system in the engine,
-     on the GPU. Realistic spray barely shows; a beautiful one is sparse, large and backlit.
-   - Then the owner picks the realistic or the beautiful whitecaps.
-2. **The sky in rough water.** Far water mirrors the band of sky just above the horizon at full
-   reflection, which turned the sea red at dawn and hid the horizon line. Rough water reflects the
-   sky averaged over its slopes, with a reflectance averaged over them too (Bruneton, Neyret and
-   Holzschuch 2010), and slopes that would see below the horizon see the next wave instead. It
-   needs the sky picture in smaller sizes (Sky Lab's plan).
-3. **Water meeting land**: swash and run-up, splashes, foam where waves meet the rock.
-4. **Light, the rest**: the shore and markers reflected (from the screen's own picture, with the
+     on the GPU. Realistic spray barely shows; a beautiful one is sparse, large and backlit. A
+     first version waits in git's stash.
+2. **Water thrown into the air where a wave strikes rock**: splashes and sheets off a rock face
+   and round boulders, from where the shore's water rises fastest against ground standing over it,
+   and water pouring back off rock in runnels. It has to pass the owner's test for white water:
+   glassy sheets and beads, never snow.
+3. **Light, the rest**: the shore and markers reflected (from the screen's own picture, with the
    sky where it runs out), the seabed bent by the surface and seen through the right depth of
-   water, caustics; stars and the night glow in calm water.
+   water; stars and the night glow in calm water.
 
 Alternatives to show once the steps above are in, each as finished versions side by side:
 
