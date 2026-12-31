@@ -3,6 +3,7 @@
 #include <archipelago/render/scene.hpp>
 
 #include "render/atmosphere.hpp"
+#include "render/clouds.hpp"
 #include "render/finish.hpp"
 #include "render/gpu.hpp"
 #include "render/resources.hpp"
@@ -78,14 +79,16 @@ class Renderer {
   };
   static ShadowArea shadowArea(const Scene& scene, float aspect);
 
-  // Replaces one of the scene's shaders ("lit", "sky", "water", "atmosphere" or "finish") with a
-  // recompiled one. Waits for the GPU to be idle.
+  // Replaces one of the scene's shaders ("lit", "sky", "water", "waves", "clouds", "atmosphere" or
+  // "finish") with a recompiled one. Waits for the GPU to be idle.
   void reloadShader(std::string_view name, std::span<const std::uint32_t> spirv);
 
   // The stages of a frame, in the order the GPU does them: working out the sky's pictures and
-  // light, the sun's shadows, the scene's shapes, the sky behind them, the water over them,
+  // light, the sun's shadows, the scene's shapes, the sky behind them, the water over them, the
+  // clouds' sight lines followed into their own picture and that picture laid over the scene,
   // measuring the exposure, finishing the picture, and the interface over it.
-  static constexpr std::array<const char*, 9> kStages{"sky tables", "waves", "shadows", "shapes", "sky", "water", "exposure", "finish", "interface"};
+  static constexpr std::array<const char*, 11> kStages{"sky tables", "waves",      "shadows",  "shapes", "sky",      "water",
+                                                       "clouds",     "cloud draw", "exposure", "finish", "interface"};
 
   // The work one frame asks of the GPU, counted rather than timed: the same frame counts exactly
   // the same every run on the same GPU and driver, however busy the machine is, so two versions of
@@ -233,9 +236,14 @@ class Renderer {
   GpuImage hdr_;
   GpuImage resolved_;
   GpuImage depth_;
+  // The scene's depth for the clouds to read when it's multisampled: one sample of each pixel's,
+  // made with the first frame that has clouds.
+  GpuImage depthResolved_;
   std::unique_ptr<Atmosphere> atmosphere_;
   std::unique_ptr<Finish> finish_;
   std::unique_ptr<WaterRenderer> water_;
+  std::unique_ptr<CloudRenderer> clouds_;  // made with the first frame that has clouds
+  bool cloudShadeCounted_ = false;         // whether the frame being counted drew the clouds' shadow picture
   float frameSeconds_ = 1.0f / 60.0f;
   double seconds_ = 0.0;  // since the renderer began, by the frames' own lengths
   bool settled_ = false;  // whether the exposure has settled on an atmosphere since the last frame without one

@@ -26,7 +26,8 @@ struct FinishConstants {
     // xy: where the sun is in the picture, 0 to 1; z: the picture's height in degrees of view;
     // w: 1 when the sun is ahead of the camera
     float4 sun;
-    // x: the sun's height above the horizon the camera sees, in degrees
+    // x: the sun's height above the horizon the camera sees, in degrees; y: how much of clouds'
+    // light the measure counts, 1 for all of it
     float4 horizon;
 };
 [[vk::push_constant]] ConstantBuffer<FinishConstants> constants;
@@ -60,8 +61,10 @@ void exposureMain(uint index: SV_GroupIndex) {
     const uint across = 64, down = 36;
     for (uint s = index; s < across * down; s += 256) {
         float2 uv = (float2(s % across, s / across) + 0.5) / float2(across, down);
-        float3 color = picture.SampleLevel(uv, 0.0).rgb;
-        float luminance = dot(color, kLuminance) / drawnAt;
+        // The picture's alpha is how much of a point isn't cloud: clouds laid over it leave there how
+        // much shows through them. A cloud's light counts for less (see Clouds::metered).
+        float4 drawn = picture.SampleLevel(uv, 0.0);
+        float luminance = dot(drawn.rgb, kLuminance) / drawnAt * lerp(constants.horizon.y, 1.0, saturate(drawn.a));
         float2 fromMiddle = (uv - 0.5) * float2(1.5, 1.0);
         float weight = exp(-dot(fromMiddle, fromMiddle) * 3.0);
         float logLuminance = clamp(log2(max(luminance, 1e-12)), kLowestLog, kHighestLog - 1e-3);

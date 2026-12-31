@@ -1,0 +1,43 @@
+# Cloud Lab's tuning values. Saving this file changes them in the running app.
+
+[camera]
+mouse_turn = 0.004        # radians per pixel the mouse moves
+key_turn_speed = 1.5      # radians a second, from the keys
+stick_turn_speed = 2.0    # radians a second, from a stick at full tilt
+fly_speed = 3.0           # meters a second near the ground
+fly_speed_height = 0.8    # meters a second more for each meter of height
+fly_fast = 4.0            # times faster with Shift held
+
+[clock]
+year = 2026
+month = 8
+day = 25
+start_hour = 14.0       # local time (EEST) when the island opens: the sun high, off to one side
+day_minutes = 20.0      # real minutes a whole day takes
+
+[scrub]
+hours_per_second = 2.0  # how fast holding a scrub key runs the clock
+
+[floor]
+color = [0.18, 0.18, 0.18]   # linear RGB: Sky Lab's neutral grey, for the floor and the peaks
+
+[clouds]
+coverage = 0.45         # how much of the sky they fill when the island opens: 0 clear, 1 overcast
+base = 1200.0           # meters up, where their flat undersides are
+thickness = 2200.0      # meters from there to the highest tops
+density = 1.0           # times a fair-weather cumulus's
+wind_speed = 8.0        # meters a second: how fast they drift
+wind_from = 255.0       # compass degrees the wind blows from
+cover_change = 0.15     # how much the cover changes each second a cover key is held
+metered = 0.25          # how much of their light the automatic exposure counts: 1 turns sunlit cloud middle grey
+shadows = false         # their shadows on the ground and the peaks
+sunbeams = false        # the air under the clouds left dark where they shade it
+haze = 0.0              # damp air under the clouds, times the air's own haze: shows sunbeams from the side too
+
+[quality]
+scale = 0.5             # the clouds' picture's width and height against the scene's
+steps = 128             # the most steps along one sight line
+sun_steps = 6           # steps from each of those toward the sun
+
+[start]
+view = 1                # which of the views 1 to 5 the island opens on

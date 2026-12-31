@@ -1566,7 +1566,7 @@ float4 sprayFragment(ClumpOutput input) {
     if (cover <= 0.0005) discard;
     bool air = hasAtmosphere(frame);
     Lighting light = lighting[0];
-    float3 sun = air ? light.sun.rgb : frame.sunColor.rgb * kPi;
+    float3 sun = (air ? light.sun.rgb : frame.sunColor.rgb * kPi) * cloudShadeAt(frame, input.world);
     float3 skyAbove = air ? light.skyAbove.rgb : frame.ambientAbove.rgb * kPi;
     float exposure = air ? light.exposure.x : 1.0;
     // Drops send light on more than back: with the sun behind them they glow.
@@ -1642,7 +1642,7 @@ float4 airborneFragment(AirborneOutput input) : SV_Target {
     if (cover <= 0.0005) discard;
     bool air = hasAtmosphere(frame);
     Lighting light = lighting[0];
-    float3 sun = air ? light.sun.rgb : frame.sunColor.rgb * kPi;
+    float3 sun = (air ? light.sun.rgb : frame.sunColor.rgb * kPi) * cloudShadeAt(frame, input.world);
     float3 skyAbove = air ? light.skyAbove.rgb : frame.ambientAbove.rgb * kPi;
     float exposure = air ? light.exposure.x : 1.0;
     // Drops send light on more than back: with the sun behind them they glow.
@@ -1703,7 +1703,7 @@ float4 clumpFragment(ClumpOutput input) : SV_Target {
     if (cover <= 0.004) discard;
     bool air = hasAtmosphere(frame);
     Lighting light = lighting[0];
-    float3 sun = air ? light.sun.rgb : frame.sunColor.rgb * kPi;
+    float3 sun = (air ? light.sun.rgb : frame.sunColor.rgb * kPi) * cloudShadeAt(frame, input.world);
     float3 skyAbove = air ? light.skyAbove.rgb : frame.ambientAbove.rgb * kPi;
     float exposure = air ? light.exposure.x : 1.0;
     float3 toCamera = normalize(frame.cameraPosition.xyz - input.world);

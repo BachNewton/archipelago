@@ -22,6 +22,8 @@ extern const unsigned char water[];
 extern const std::size_t water_size;
 extern const unsigned char waves[];
 extern const std::size_t waves_size;
+extern const unsigned char clouds[];
+extern const std::size_t clouds_size;
 extern const unsigned char shore[];
 extern const std::size_t shore_size;
 }  // namespace archipelago::shaders
@@ -53,6 +55,7 @@ std::vector<std::uint32_t> shaderCode(std::string_view name) {
   if (name == "finish") return words(shaders::finish, shaders::finish_size);
   if (name == "water") return words(shaders::water, shaders::water_size);
   if (name == "waves") return words(shaders::waves, shaders::waves_size);
+  if (name == "clouds") return words(shaders::clouds, shaders::clouds_size);
   if (name == "shore") return words(shaders::shore, shaders::shore_size);
   throw std::runtime_error("No shader named " + std::string(name));
 #endif

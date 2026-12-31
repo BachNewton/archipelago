@@ -194,4 +194,77 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   menu switches it, rebuilding the pictures and pipelines on the spot.
 - `assets::loadModel` reads an FBX file into meshes and materials, turning FBX's Phong shine
   into roughness; `assets::loadPicture` reads a PNG or JPEG.
+- Clouds (`Scene::clouds`), with an atmosphere: a layer of cumulus between two heights, drawn as a
+  volume (`clouds.slang`), so they're looked up at, down on and flown through. The layer follows the
+  Earth's curve, as the sky does, its bases meeting the horizon about 120 km off from the ground.
+  They come after everything else in the scene: each sight line is followed through the layer into a
+  picture of their own, half the scene's width and height unless the scene says otherwise, stopping
+  at whatever the scene drew there (its depth, one sample of it when it's multisampled), and that
+  picture is laid over the scene's, each of the scene's pixels taking only the cloud pixels that
+  stopped about as far off as it shows, so cloud doesn't smear across a peak's edge. Where clouds
+  stand is a flat map of heaps, small ones close together and large ones far apart, each strongest
+  at its middle and falling away around it, so overlapping heaps join without a seam into one cloud
+  of several peaks; the cloud cover is the level the map is cut at, so less cover shrinks every
+  cloud rather than leaving only the large ones. No two heaps are alike, since evenly strewn round
+  ones of like size read as uniform in shape and spacing, which the owner noticed: most are near
+  round and some drawn out up to twice as long as wide, each its own way and blunter at one end;
+  their outlines are pushed about more in some stretches, where clouds are ragged, and less in
+  others, where they're compact; and they gather, a stretch of larger clouds, then one of small ones
+  and gaps. A heap stands taller the wider it is, small ones flat and large ones towering. Its shape
+  is kept in meters (how far inside its surface a point is), and round lumps of repeating noise,
+  each its own size, are added in meters at several scales, each about as steep as a ball: lumps on
+  lumps, as a cumulus's surface is, finer still near the camera. All one size, the lumps showed as a
+  honeycomb. Where a cloud is fraying (in patches, less toward a heap's crown, where it's still
+  growing and crisp, and along the foot of its rim) a swirl bends the finer lumps (curl noise, which
+  pushes points about as air does, never bunching them), and thin veils of cloud trail out past the
+  surface as thin curled sheets of the lumps' own noise, which seen edge on are wisps. That's the
+  owner's pick: without wisps the lack was noticeable; these can read as fern frost on glass;
+  blurred to cure that they were too fuzzy, and drawn out along the wind into fibres they were
+  worse. The lumps' noise is the scene's choice while the owner picks one (`Clouds::Noise`): round
+  billows of mixed sizes; smooth noise; or smooth noise swollen by billows, the blend Guerrilla's
+  Horizon clouds made usual. All are put to another use than theirs: they move a surface kept in
+  meters in and out, where the usual recipe thins a density. The underside is flat only in the
+  large: it wanders up and down by tens of meters, sags and lifts, hangs in pouches under the
+  cloud's large lumps, thins away downward rather than ending at a plane, and rises toward the rim,
+  so a cloud's edge tapers from below as well as from above; a plane with a sharp rim read as a
+  disc, which the owner rejected, and a level underside still read as too flat. The underside's
+  relief cuts into the heap from below and leaves its top alone: moving the level a heap stands on
+  changes the whole cloud. The noise is worked out on the GPU in the first frame that has clouds. A
+  sight line takes long steps through clear air, finds where it enters a cloud by halving, then
+  walks in steps about a cloud pixel and a half long: without the halving, neighboring lines began
+  at different depths under the lit skin, which showed as grain. Far off the steps are longer and
+  the cloud's edge is never thinner than one, so distant clouds come out soft rather than speckled.
+  At each step: how much cloud lies toward the sun (a few samples, each twice as far as the last);
+  the sun's light at that height through the air, so clouds redden with it and are still lit from
+  below after it has set on the ground; and the many bounces inside a cloud, taken as seven weaker
+  lights that each reach deeper and spread wider, which is why a cloud is white through and through
+  with blue-grey shade rather than lit only on its skin. The sky lights them too, from the half of
+  it a side of the cloud looks out on (the sky picture read in a few directions toward the sun, or
+  away from it where cloud lies toward the sun), and the ground from below; less in the creases
+  between lumps than on their crowns, which is most of what makes the lumps read. The half away from
+  the sun is what makes shade blue-grey by day, so sunlit cloud reads white rather than cream, and
+  violet at dusk against sides lit orange and pink: lit by the light on the ground under the whole
+  sky instead, shade was a darker shade of the sun's own color. The air in front of them dims and
+  hazes them: the sky picture has the whole sight line's glow, and a cloud gets the share the air in
+  front of it makes. The exposure's measure counts a cloud's light at a quarter (`Clouds::metered`,
+  through the picture's alpha, which the clouds leave holding how much shows through them): counted
+  in full, sunlit cloud is the scene's bright part and is shown middle grey against a navy sky.
+  Where their shadows fall is a picture of its own, drawn each frame before the scene, in the
+  shadows' stage, from above over a square of ground 40 km wide that follows the camera: how much
+  sunlight gets down through the layer along each ray of it, with smaller averaged copies down to
+  the whole square's average, which points beyond the square get. The sun casts them from no lower
+  than about 7 degrees; lower, they fade into that average. Sunbeams (`Clouds::sunbeams`) read it:
+  along each sight line under the bases, the share of the air's glow that was made in shadow is
+  taken back out, so the lit air between shadows stands out, the shadows read sharp along the
+  sunlight and averaged across it. In the engine's clear air they're faint except toward the sun;
+  `Clouds::haze` adds damp, hazier air under the clouds, which shows them more and pales what's seen
+  through it. With `Clouds::shadows` the scene's shaders read it too: it's in the frame's set
+  (binding 13, a picture that's always there standing in when clouds cast no shadows), placed by two
+  values in the frame's data, and `shadowAt` in `frame.slang` multiplies the sun's light by it on
+  every path, so whatever reads the sun's shadow takes the clouds' as well, in one read blurred to
+  about what a pixel covers of the ground. From high up the square's edge shows: beyond about 20 km
+  the ground has the shadows' average rather than shadows. Shade under a cloud is lit by the sky
+  alone, which comes out inky: a real cloud also lets a glow through and lights the ground from its
+  sunlit sides. Clouds don't show in reflections, and the sun's glare shines through them
+  (`islands/cloudlab/plan.md`).
 - `tests/convex_cutting.cpp` checks cutting convex solids: run it after touching `geometry/`.

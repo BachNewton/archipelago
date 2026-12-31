@@ -163,6 +163,12 @@ CMake enforces it.
   `--work` the frame's work; `--real-time` runs it as in play, not waiting for background work).
   An island with randomness needs a fixed seed through `--tune` for its counts to repeat, as the
   asteroid's `rock.seed` does.
+- With the eGPU connected the app draws on it. To draw on the floor's GPU for one run, set
+  `VK_LOADER_DRIVERS_DISABLE=*nv*` for that process: the Vulkan loader then leaves NVIDIA's driver
+  out. The two GPUs' pictures differ in small ways, so pictures are compared only when drawn on the
+  same one, and a shader is looked at on both: they don't agree on everything a shader may do. The
+  remainder of a negative number is one such thing, which left a seam in the clouds on the eGPU
+  alone.
 - When motion is the question, show the owner a video, not stills: `--record <seconds>` writes
   an MP4 (24 FPS by default, through ffmpeg), `--script` plays input from a file by action name,
   and `--tune key=value` overrides tuning, so versions of one moment can be recorded and put

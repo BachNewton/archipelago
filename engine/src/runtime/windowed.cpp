@@ -273,7 +273,7 @@ int runWindowed(const IslandEntry& entry, const WindowOptions& options) {
         switch (change.kind) {
           case DevEvent::Kind::ShaderCompiled: {
             if (change.name == "lit" || change.name == "sky" || change.name == "atmosphere" || change.name == "finish" ||
-                change.name == "water") {
+                change.name == "water" || change.name == "clouds") {
               renderer.reloadShader(change.name, change.spirv);
             }
             if (change.name == "ui") ui.reloadShader(change.spirv);

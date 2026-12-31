@@ -49,6 +49,8 @@ struct FrameData {
   glm::vec4 shadowSettings;
   glm::vec4 skySettings;  // x: 1 with an atmosphere
   glm::vec4 starRotation[3];  // columns
+  glm::vec4 cloudShade;     // w: the cloud bases' height, below 0 when clouds cast no shadows
+  glm::vec4 cloudShadeSun;
 };
 
 constexpr VkFormat kShadowFormat = VK_FORMAT_D32_SFLOAT;
@@ -224,7 +226,8 @@ Renderer::Renderer(Gpu& gpu, VkFormat colorFormat, VkExtent2D size, Mode mode)
   if (gpu_.countsShaderRuns()) {
     VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     queryInfo.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
-    queryInfo.queryCount = static_cast<std::uint32_t>(Work{}.passes.size());
+    // One for each pass, and one more for the clouds' shadow picture, counted with the shadows.
+    queryInfo.queryCount = static_cast<std::uint32_t>(Work{}.passes.size() + 1);
     queryInfo.pipelineStatistics = kShaderRuns;
     check(vkCreateQueryPool(gpu_.device(), &queryInfo, nullptr, &workQueries_), "Creating the work queries");
   }
@@ -262,6 +265,7 @@ Renderer::~Renderer() {
   if (stageQueries_) vkDestroyQueryPool(device, stageQueries_, nullptr);
   destroyImage(gpu_, shadowMap_);
   destroyImage(gpu_, rockNoise_);
+  clouds_.reset();
   water_.reset();
   finish_.reset();
   atmosphere_.reset();
@@ -303,7 +307,10 @@ void Renderer::createTargets() {
   finish_->setPicture(hdr_.view);
   resolved_ = createImage(gpu_, colorFormat_, size_, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT);
-  depth_ = createImage(gpu_, depthFormat_, size_, samples_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+  // With one sample a pixel the clouds read the depth itself; multisampled, a one-sample copy of it.
+  depth_ = createImage(gpu_, depthFormat_, size_, samples_,
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                           (samples_ == VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT),
                        VK_IMAGE_ASPECT_DEPTH_BIT);
 }
 
@@ -312,6 +319,7 @@ void Renderer::destroyTargets() {
   destroyImage(gpu_, hdr_);
   destroyImage(gpu_, resolved_);
   destroyImage(gpu_, depth_);
+  destroyImage(gpu_, depthResolved_);
 }
 
 void Renderer::setAntiAliasing(bool on) {
@@ -346,6 +354,8 @@ void Renderer::reloadShader(std::string_view name, std::span<const std::uint32_t
     water_->reloadShader(spirv);
   } else if (name == "waves") {
     water_->reloadWaves(spirv);
+  } else if (name == "clouds") {
+    if (clouds_) clouds_->reloadShader(spirv);
   } else if (name == "shore") {
     water_->shore().reloadShader(spirv);
   }
@@ -368,15 +378,16 @@ void Renderer::createFrameData() {
       {10, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {11, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
       {12, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+      {13, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},  // the clouds' shadows
   };
   VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layoutInfo.bindingCount = 7 + Shore::kBindings;
+  layoutInfo.bindingCount = 8 + Shore::kBindings;
   layoutInfo.pBindings = bindings;
   check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &frameLayout_), "Creating the frame data layout");
 
   VkDescriptorPoolSize poolSizes[] = {
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight * 2},
-      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * (4 + Shore::kBindings - 1)},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * (5 + Shore::kBindings - 1)},
       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight * 2},
   };
   VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -995,7 +1006,8 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   // Counting this frame's work: each pass's shader runs are a query of their own.
   Work* work = counting_;
   bool queries = work && workQueries_;
-  if (queries) vkCmdResetQueryPool(commands, workQueries_, 0, static_cast<std::uint32_t>(work->passes.size()));
+  if (queries) vkCmdResetQueryPool(commands, workQueries_, 0, static_cast<std::uint32_t>(work->passes.size() + 1));
+  cloudShadeCounted_ = false;
   auto beginPass = [&](std::size_t pass) {
     if (!work) return;
     work->passes[pass].happened = true;
@@ -1168,6 +1180,14 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     data.lights[i] = {glm::vec4(light.position, std::max(light.radius, 1e-3f)), glm::vec4(light.color, 0.0f)};
   }
   bool atmosphere = scene.sky == Sky::Atmosphere;
+  data.cloudShade = glm::vec4(0.0f, 0.0f, 0.0f, -1.0f);
+  data.cloudShadeSun = glm::vec4(0.0f);
+  if (atmosphere && scene.clouds && scene.clouds->shadows) {
+    CloudRenderer::ShadePlacement placement = CloudRenderer::shadePlacement(*scene.clouds, scene.camera.position, scene.sunDirection);
+    data.cloudShade = glm::vec4(placement.middle, placement.perMeter, scene.clouds->base);
+    data.cloudShadeSun = glm::vec4(placement.sunward.x / placement.sunward.y, placement.sunward.z / placement.sunward.y, placement.distinct,
+                                   std::max(scene.clouds->thickness, 1.0f));
+  }
   data.skySettings = glm::vec4(atmosphere ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
   for (int c = 0; c < 3; ++c) data.starRotation[c] = glm::vec4(scene.starRotation[c], 0.0f);
   bool shadows = scene.shadows && !batches.empty();
@@ -1202,7 +1222,7 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     double height = std::max(static_cast<double>(scene.camera.position.y), 2.0);
     double dip = std::acos(kEarthRadius / (kEarthRadius + height));
     double above = std::asin(std::clamp(static_cast<double>(glm::normalize(scene.sunDirection).y), -1.0, 1.0)) + dip;
-    finishing.horizon = glm::vec4(static_cast<float>(glm::degrees(above)), 0.0f, 0.0f, 0.0f);
+    finishing.horizon = glm::vec4(static_cast<float>(glm::degrees(above)), 1.0f, 0.0f, 0.0f);
   }
   stamp(0);
   if (atmosphere) {
@@ -1224,6 +1244,37 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
     water_->shore().rest(frame);
   }
   stamp(2);
+
+  // Clouds are lit by the atmosphere's light, so only a scene with one has them. What draws them,
+  // and the one-sample copy of a multisampled depth they read, are made with the first such frame.
+  bool clouds = scene.clouds && atmosphere;
+  if (clouds && !clouds_) clouds_ = std::make_unique<CloudRenderer>(gpu_, frameLayout_, hdrFormat_);
+  if (clouds && samples_ != VK_SAMPLE_COUNT_1_BIT && !depthResolved_.image) {
+    depthResolved_ = createImage(gpu_, depthFormat_, size_, VK_SAMPLE_COUNT_1_BIT,
+                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+  }
+  bool resolveDepth = clouds && samples_ != VK_SAMPLE_COUNT_1_BIT;
+  if (clouds) finishing.horizon.y = std::clamp(scene.clouds->metered, 0.0f, 1.0f);
+  // The clouds' shadow picture for the scene's shaders, or, with no cloud shadows, a picture that's
+  // always there, which they don't read. Nothing in flight uses this frame's set any more.
+  {
+    VkDescriptorImageInfo shadeInfo = clouds && scene.clouds->shadows
+                                          ? clouds_->shadePicture()
+                                          : VkDescriptorImageInfo{atmosphere_->sampler(), atmosphere_->skyView(), VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet shadeWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, frameSet, 13, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                    &shadeInfo, nullptr, nullptr};
+    vkUpdateDescriptorSets(gpu_.device(), 1, &shadeWrite, 0, nullptr);
+  }
+  CloudRenderer::Frame cloudFrame{frame,
+                                  frameSet,
+                                  resolveDepth ? depthResolved_.view : depth_.view,
+                                  size_,
+                                  scene.camera.verticalFov,
+                                  scene.camera.position,
+                                  scene.sunDirection,
+                                  [this](GpuImage image) { retire({recordings_, {}, image}); },
+                                  {},
+                                  {}};
 
   // The shadow pass: every shape's depth as the sun sees it, before the scene reads it.
   if (shadows) {
@@ -1253,6 +1304,19 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   }
+  // The clouds' shadow picture, before the scene reads it: its work is counted with the shadows'.
+  if (clouds) {
+    cloudFrame.begun = [&] {
+      if (queries) vkCmdBeginQuery(commands, workQueries_, static_cast<std::uint32_t>(work->passes.size()), 0);
+      cloudShadeCounted_ = queries;
+    };
+    cloudFrame.ending = [&] {
+      if (queries) vkCmdEndQuery(commands, workQueries_, static_cast<std::uint32_t>(work->passes.size()));
+    };
+    clouds_->shade(commands, *scene.clouds, cloudFrame);
+    cloudFrame.begun = [&] { beginPass(6); };
+    cloudFrame.ending = [&] { endPass(6); };
+  }
   stamp(3);
 
 
@@ -1273,9 +1337,15 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
   constexpr VkPipelineStageFlags2 depthStages =
       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+  // The depth may have been read by the last frame's clouds since it was drawn.
+  constexpr VkPipelineStageFlags2 depthUsers = depthStages | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
   imageBarrier(commands, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-               depthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depthStages,
+               depthUsers, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depthStages,
                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+  if (resolveDepth) {
+    imageBarrier(commands, depthResolved_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                 depthUsers, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depthUsers, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+  }
 
   // The sky color is linear, as the picture is, so clearing with it shows the same color as haze.
   VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1298,8 +1368,14 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   depth.imageView = depth_.view;
   depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
   depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  // Kept only for clouds, which stop at what the scene drew: the depth itself, or one sample of it.
+  depth.storeOp = clouds && !resolveDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
   depth.clearValue.depthStencil = {0.0f, 0};  // the far plane: depth is reversed
+  if (resolveDepth) {
+    depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+    depth.resolveImageView = depthResolved_.view;
+    depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+  }
 
   VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
   rendering.renderArea = {{0, 0}, size_};
@@ -1346,7 +1422,47 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   }
 
   stamp(6);
+  if (!clouds) {
+    stamp(7);
+    stamp(8);
+  }
   vkCmdEndRendering(commands);
+
+  // The clouds, over everything the scene drew: their sight lines followed into their own picture,
+  // each stopping at the scene's depth, then that picture laid over the scene's.
+  if (clouds) {
+    const GpuImage& sceneDepth = resolveDepth ? depthResolved_ : depth_;
+    imageBarrier(commands, sceneDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depthStages | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    clouds_->march(commands, cloudFrame);
+    stamp(7);
+    VkRenderingAttachmentInfo under{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    under.imageView = hdr_.view;
+    under.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    under.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    under.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo blending{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    blending.renderArea = {{0, 0}, size_};
+    blending.layerCount = 1;
+    blending.colorAttachmentCount = 1;
+    blending.pColorAttachments = &under;
+    vkCmdBeginRendering(commands, &blending);
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+    vkCmdSetScissor(commands, 0, 1, &scissor);
+    beginPass(7);
+    clouds_->blend(commands, cloudFrame);
+    endPass(7);
+    vkCmdEndRendering(commands);
+    stamp(8);
+    if (work) {
+      for (std::size_t pass : {std::size_t{6}, std::size_t{7}}) {
+        work->passes[pass].draws = 1;
+        work->passes[pass].shapes = 1;
+        work->passes[pass].triangles = 1;
+      }
+    }
+  }
 
   // Finishing: with an atmosphere, the exposure adapts to what was drawn; then the picture is
   // finished into the image, and the overlay drawn over it.
@@ -1355,11 +1471,11 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
   if (atmosphere) {
-    beginPass(6);
+    beginPass(8);
     finish_->recordExposure(commands, finishing);
-    endPass(6);
+    endPass(8);
   }
-  stamp(7);
+  stamp(9);
   VkRenderingAttachmentInfo picture{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   picture.imageView = resolved_.view;
   picture.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1373,21 +1489,21 @@ void Renderer::record(VkCommandBuffer commands, std::uint32_t frame, const Scene
   vkCmdBeginRendering(commands, &finishRendering);
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
-  beginPass(7);
+  beginPass(9);
   finish_->recordFinish(commands, finishing);
-  endPass(7);
-  stamp(8);
+  endPass(9);
+  stamp(10);
   if (work) {
-    work->passes[7].draws = 1;
-    work->passes[7].shapes = 1;
-    work->passes[7].triangles = 1;
+    work->passes[9].draws = 1;
+    work->passes[9].shapes = 1;
+    work->passes[9].triangles = 1;
   }
   if (overlay) {
-    beginPass(8);
+    beginPass(10);
     overlay(commands);
-    endPass(8);
+    endPass(10);
   }
-  stamp(9);
+  stamp(11);
   vkCmdEndRendering(commands);
 
   imageBarrier(commands, resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -1450,11 +1566,29 @@ void Renderer::drawAndWait(const Scene& scene, const Overlay& overlay, Work* wor
     pass.pixelRuns = runs[1];
     pass.computeRuns = runs[2];
   }
+  if (cloudShadeCounted_) {
+    std::uint64_t runs[3];
+    check(vkGetQueryPoolResults(gpu_.device(), workQueries_, static_cast<std::uint32_t>(work->passes.size()), 1, sizeof(runs), runs, sizeof(runs),
+                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+          "Reading the frame's work");
+    Work::Pass& shadowing = work->passes[2];
+    shadowing.happened = true;
+    shadowing.draws += 1;
+    shadowing.shapes += 1;
+    shadowing.triangles += 1;
+    shadowing.vertexRuns += runs[0];
+    shadowing.pixelRuns += runs[1];
+  }
   // The scene's color, eight bytes a sample, and its depth, four; resolved to color alone.
   std::uint64_t pixels = std::uint64_t{size_.width} * size_.height;
   work->samples = static_cast<std::uint32_t>(samples_);
   work->drawnBytes = pixels * work->samples * (8 + 4);
   work->resolvedBytes = samples_ == VK_SAMPLE_COUNT_1_BIT ? 0 : pixels * 8;
+  // With clouds: their own picture, drawn over each frame, and the copy of a multisampled depth.
+  if (work->passes[6].happened) {
+    work->drawnBytes += clouds_->pictureBytes();
+    if (depthResolved_.image) work->resolvedBytes += pixels * 4;
+  }
   for (const auto& [key, texture] : textures_) work->textureBytes += texture.bytes;
   for (const auto& [key, mesh] : meshes_) work->meshBytes += mesh.buffer.size;
   work->meshBytes += zeros_.size + white_.size;

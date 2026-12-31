@@ -55,10 +55,8 @@ Phases, each ending in something to see:
       the choices rather than being bars to chase.
     - The views to compare from are chosen once the owner has seen the lab.
     - Not in it: going under the water, boats and wakes, floating things, and flowing water.
-12. **Cloud Lab.** Volumetric clouds over the same floor and sky: fair-weather cumulus with lit
-    tops and shaded bases, light scattering through their edges, thin wisps higher up, drifting
-    and changing through the day, lit by the same sun and casting shadows on the ground. Heavy on
-    the GPU, so they come with a cheaper form for the iGPU.
+12. **Cloud Lab.** Clouds any island can switch on, drawn as a volume. Its goals and steps are in
+    `islands/cloudlab/plan.md`.
 13. **Rock Lab.** The shore's land on its own, on dry ground under a sun that moves, seen close and
     far: granite, pink near the water and lichen-grey above, cracked into slabs; gravel; boulders;
     and its plants: Scots pines on the higher rock, junipers and scrub in sheltered spots, grass in

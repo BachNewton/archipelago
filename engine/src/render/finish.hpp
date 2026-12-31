@@ -27,7 +27,7 @@ class Finish {
                          // w: the sun's radius, in radians
     glm::vec4 exposure;  // y: 1 to settle at once; z: seconds since the last frame; w: compensation
     glm::vec4 sun;       // xy: where the sun is in the picture (0 to 1); z: the picture's height in degrees; w: 1 if ahead
-    glm::vec4 horizon;   // x: the sun's height above the horizon the camera sees, in degrees
+    glm::vec4 horizon;   // x: the sun's height above the horizon the camera sees, in degrees; y: how much of clouds' light the measure counts
   };
 
   // The drawn picture to read, in the shader-read layout when recorded.

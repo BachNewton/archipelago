@@ -232,6 +232,45 @@ struct Water {
   } debug;
 };
 
+// Clouds, with an atmosphere: a layer of cumulus, each flat underneath and heaped up above, drawn
+// as a volume, so they're looked up at from the ground, down on from above, and flown through. The
+// sun lights them through the air, so they redden with it at dusk, and whatever the scene draws
+// stands in front of the cloud behind it. The layer follows the Earth's curve, as the sky does.
+struct Clouds {
+  float coverage = 0.45f;     // how much of the sky they fill: 0 clear, 1 overcast
+  float base = 1200.0f;       // meters up, where their flat undersides are
+  float thickness = 2200.0f;  // meters from there to the highest tops
+  float density = 1.0f;       // times a fair-weather cumulus's
+  glm::vec2 drift{0.0f};      // meters along x and z the wind has carried them: add to it to move them
+  // How much of their light the automatic exposure counts. It shows the scene's bright part as
+  // middle grey, which would turn sunlit cloud grey and the sky behind it dark; counted at about a
+  // quarter, what grey rock in the same light would send back, cloud shows as the white it is. 1
+  // counts it like anything else.
+  float metered = 0.25f;
+  // Sunbeams: the air under the clouds left dark where they shade it, so the lit air between
+  // shadows stands out.
+  bool sunbeams = false;
+  // Their shadows on everything the sun lights: shapes, and water where it reads the sun's shadow.
+  bool shadows = false;
+  // Damp air under the clouds: this many times the air's own haze, added from the ground to their
+  // bases, which shows sunbeams from the side as well as toward the sun, and pales what's seen
+  // through it. 0 for none.
+  float haze = 0.0f;
+  // The noise their lumps are made from, while the owner chooses one.
+  enum class Noise : std::uint8_t {
+    Cellular,  // round billows, each its own size, moving a cloud's surface in and out
+    Smooth,    // smooth noise in their place
+    Blended,   // smooth noise swollen by billows: the blend the usual recipe (Guerrilla's, for Horizon Zero Dawn) builds clouds from
+  };
+  Noise noise = Noise::Cellular;
+  // How finely they're worked out, which is what they cost.
+  struct Quality {
+    float scale = 0.5f;  // their picture's width and height against the scene's
+    int steps = 128;     // the most steps along one sight line
+    int sunSteps = 6;    // steps from each of those toward the sun, for the cloud's own shadow
+  } quality;
+};
+
 // Everything to draw in one frame.
 struct Scene {
   static constexpr std::size_t kMaxLights = 8;
@@ -266,6 +305,7 @@ struct Scene {
   std::vector<Model> models;
   std::vector<PointLight> lights;  // the first kMaxLights shine
   std::optional<Water> water;
+  std::optional<Clouds> clouds;
 };
 
 }  // namespace archipelago::render
