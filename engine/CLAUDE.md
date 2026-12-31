@@ -67,7 +67,8 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
 - Light: the scene is drawn into a picture whose light can be brighter than a screen shows,
   then finished onto the screen. A plain sky (`Sky::Plain`) shows colors as they are, 1 being
   full brightness, as most islands use. An atmosphere (`Sky::Atmosphere`) is Earth's air after
-  Hillaire's 2020 method: its light is real light in lux and candela, from the sun where the
+  Hillaire's 2020 method, with what it does to red, green and blue fitted to the same air followed through the
+  whole spectrum, so twilight's colors are right: its light is real light in lux and candela, from the sun where the
   scene puts it; the GPU works out the sky, the light on the ground and the haze from it each
   frame (`atmosphere.slang`), and an exposure that adapts over about a second as eyes do, from
   noon to a dark night, settling at once on an island's first frame so a single headless frame
@@ -75,7 +76,8 @@ launcher that redrew at the display's rate a waste of the GPU for a screen that 
   what's lit: at dusk the sky keeps its deep colors and the land under it goes dark. There's no
   moon: the owner set it aside as a problem of its own. Highlights roll off with Khronos' PBR
   Neutral, which keeps colors true up to near full brightness: the owner chose it over AgX and
-  ACES for Skerry's sunsets. Dark scenes are seen as by night vision, colors fading to a cool grey, except where
+  ACES for Skerry's sunsets. Its deepening of dark colors dims them without changing their hue or
+  saturation, unlike Khronos' own, which turned dusk's near-grey water vivid blue and orange. Dark scenes are seen as by night vision, colors fading to a cool grey, except where
   the light is bright enough to see in color, as a dawn glow is. A night has a few times the
   real sky's own glow, so it still shows the land against the horizon. The sun has glare, as an
   eye sees it (no camera effects such as lens flare): a soft veil that hides its disc, at a share

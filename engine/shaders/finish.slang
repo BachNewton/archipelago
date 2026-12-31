@@ -107,15 +107,17 @@ VertexOutput vertexMain(uint vertex: SV_VulkanVertexID) {
 }
 
 // Khronos' PBR Neutral: colors as they are up to near full brightness, then compressed, keeping
-// their hue, so a sunset stays orange rather than going white. Its toe darkens the darkest colors a
-// little, which deepens blacks and makes twilight's colors richer than real; the owner kept it
-// whole, comparing it with half and with none, which washed the colors out.
+// their hue, so a sunset stays orange rather than going white. Its toe deepens the darkest colors,
+// here by their brightness alone: Khronos takes the same amount off red, green and blue, which
+// leaves a dark near-grey with one strong color, and dusk's water looked like a heat map of blue,
+// orange and black. The owner chose this over Khronos' own, whose sunset skies are richer, and over
+// halfway between.
 float3 neutral(float3 color) {
     const float startCompression = 0.8 - 0.04;
     const float desaturation = 0.15;
     float lowest = min(color.r, min(color.g, color.b));
     float offset = lowest < 0.08 ? lowest - 6.25 * lowest * lowest : 0.04;
-    color -= offset;
+    color *= max(dot(color - offset, kLuminance), 0.0) / max(dot(color, kLuminance), 1e-9);
     float peak = max(color.r, max(color.g, color.b));
     if (peak < startCompression) return color;
     const float d = 1.0 - startCompression;

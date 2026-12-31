@@ -7,7 +7,12 @@ static const float kGroundRadius = 6360.0;
 static const float kTopRadius = 6460.0;
 // Air molecules scatter blue most (Rayleigh); haze and dust scatter every color alike, mostly
 // forward (Mie); ozone, high up, takes some red and green. Each thins out with height.
-static const float3 kRayleighScattering = float3(5.802, 13.558, 33.1) * 1e-3;  // per km at the ground
+// A screen's red, green and blue each take in a band of wavelengths, so what the air does to them
+// isn't what it does at any one wavelength: these are fitted so the sky and the sun match the same
+// air followed through the whole spectrum, at every height of the sun down to 6 degrees under the
+// horizon. The often used values for 680, 550 and 440 nm give twilight about twice its red, a
+// purple sky, as so deep a red passes ozone nearly untouched.
+static const float3 kRayleighScattering = float3(7.147, 14.352, 34.751) * 1e-3;  // per km at the ground
 static const float kRayleighHeight = 8.0;
 // Haze two and a half times Hillaire's clear air: it dims sunlight passing straight up by about
 // 1%, giving a paler band at the horizon and a glow over where the sun sets. Real summer air over
@@ -17,7 +22,7 @@ static const float kMieScattering = 3.996e-3 * 2.5;
 static const float kMieExtinction = 4.440e-3 * 2.5;
 static const float kMieHeight = 1.2;
 static const float kMieForward = 0.8;
-static const float3 kOzoneAbsorption = float3(0.650, 1.881, 0.085) * 1e-3;
+static const float3 kOzoneAbsorption = float3(2.508, 1.747, 0.0) * 1e-3;
 // How much light the ground (here mostly sea) sends back up.
 static const float3 kGroundAlbedo = float3(0.08, 0.08, 0.08);
 // The faint glow of the night sky itself, in candela per square meter: a few times the real sky's,
