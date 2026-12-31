@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
+include(cmake/Dependencies.cmake)
 project(archipelago LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)

@@ -41,11 +41,12 @@ def find_rga() -> str:
 
 
 def find_slangc() -> str:
-    found = sorted(ROOT.glob("build/*/vcpkg_installed/*/tools/shader-slang/slangc*"))
-    found = [f for f in found if f.suffix in ("", ".exe")]
-    if not found:
-        sys.exit("Slang's compiler not found: build the dev build first.")
-    return str(found[0])
+    """The compiler a build in this checkout uses, which CMake keeps in the build's cache."""
+    for cache in sorted(ROOT.glob("build/*/CMakeCache.txt")):
+        match = re.search(r"^ARCHIPELAGO_SLANGC:\w+=(.+)$", cache.read_text(encoding="utf-8"), re.MULTILINE)
+        if match and Path(match[1]).is_file():
+            return match[1]
+    sys.exit("Slang's compiler not found: build the dev build first.")
 
 
 def entry_points(shader: Path):

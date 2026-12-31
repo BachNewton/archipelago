@@ -30,7 +30,7 @@ The app: the launcher, and the entry point that runs an island on its own.
   in `credits/notices/` (the font's is `engine/fonts/OFL.txt`), all built into the app. An idea is
   credited wherever the code follows it; one whose sample code the engine follows ships that
   code's notice too. A library's notice is its vcpkg port's copyright file
-  (`share/<port>/copyright` in the build's `vcpkg_installed`), less any part for files that don't
+  (`share/<port>/copyright` in the libraries' folder, see `cmake/Dependencies.cmake`), less any part for files that don't
   end up in the app; adding a library to the app, directly or as another's dependency, adds it
   here too. Host-only tools, such as the shader compiler and the validation layer, don't ship and
   aren't listed. The list is what the Windows build links; Linux's isn't checked yet (curl there
